@@ -7,15 +7,13 @@ import com.github.retrooper.packetevents.PacketEvents;
 import com.github.retrooper.packetevents.event.PacketListenerAbstract;
 import com.github.retrooper.packetevents.event.PacketListenerPriority;
 import com.github.retrooper.packetevents.event.PacketSendEvent;
+import com.github.retrooper.packetevents.netty.buffer.ByteBufHelper;
 import com.github.retrooper.packetevents.protocol.packettype.PacketType;
 import com.github.retrooper.packetevents.protocol.packettype.PacketTypeCommon;
 import com.github.retrooper.packetevents.protocol.player.ClientVersion;
-import com.github.retrooper.packetevents.protocol.world.chunk.BaseChunk;
-import com.github.retrooper.packetevents.protocol.world.chunk.Column;
 import com.github.retrooper.packetevents.protocol.world.states.WrappedBlockState;
 import com.github.retrooper.packetevents.util.Vector3i;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerBlockChange;
-import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerChunkData;
 import com.github.retrooper.packetevents.wrapper.play.server.WrapperPlayServerMultiBlockChange;
 import de.theredend2000.advancedhunt.Main;
 import de.theredend2000.advancedhunt.model.Collection;
@@ -634,12 +632,16 @@ public class TreasureVisibilityManager implements Listener {
         if (!bypass && !anyHideAfterFound) return;
 
         PacketTypeCommon packetType = event.getPacketType();
-        if (packetType == PacketType.Play.Server.BLOCK_CHANGE) {
-            handleBlockChange(event, player, bypass);
-        } else if (packetType == PacketType.Play.Server.MULTI_BLOCK_CHANGE) {
-            handleMultiBlockChange(event, player, bypass);
-        } else if (packetType == PacketType.Play.Server.CHUNK_DATA) {
-            handleChunkData(event, player, bypass);
+        try {
+            if (packetType == PacketType.Play.Server.BLOCK_CHANGE) {
+                handleBlockChange(event, player, bypass);
+            } else if (packetType == PacketType.Play.Server.MULTI_BLOCK_CHANGE) {
+                handleMultiBlockChange(event, player, bypass);
+            } else if (packetType == PacketType.Play.Server.CHUNK_DATA) {
+                handleChunkData(event, player);
+            }
+        } catch (Throwable throwable) {
+            event.markForReEncode(false);
         }
     }
 
@@ -725,62 +727,45 @@ public class TreasureVisibilityManager implements Listener {
         }
     }
 
-    private void handleChunkData(PacketSendEvent event, Player player, boolean bypass) {
-        WrapperPlayServerChunkData wrapper = new WrapperPlayServerChunkData(event);
-        Column column = wrapper.getColumn();
-        if (column == null) return;
+    private void handleChunkData(PacketSendEvent event, Player player) {
+        Object buffer = event.getByteBuf();
+        int start = ByteBufHelper.readerIndex(buffer);
+        final int chunkX;
+        final int chunkZ;
+        try {
+            chunkX = ByteBufHelper.readInt(buffer);
+            chunkZ = ByteBufHelper.readInt(buffer);
+        } finally {
+            ByteBufHelper.readerIndex(buffer, start);
+        }
 
-        int chunkX = column.getX();
-        int chunkZ = column.getZ();
-        List<TreasureCore> cores = treasureManager.getTreasureCoresInChunk(chunkX, chunkZ);
-        if (cores.isEmpty()) return;
+        if (treasureManager.getTreasureCoresInChunk(chunkX, chunkZ).isEmpty()) return;
 
-        BaseChunk[] sections = column.getChunks();
-        if (sections == null || sections.length == 0) return;
+        Bukkit.getScheduler().runTaskLater(plugin, () -> sendChunkTreasures(player, chunkX, chunkZ), 2L);
+    }
 
-        int minY = player.getWorld().getMinHeight();
-        boolean changed = false;
+    private void sendChunkTreasures(Player player, int chunkX, int chunkZ) {
+        if (player == null || !player.isOnline()) return;
+        boolean bypass = isBypassEnabled(player);
+        World world = player.getWorld();
 
-        for (TreasureCore core : cores) {
+        for (TreasureCore core : treasureManager.getTreasureCoresInChunk(chunkX, chunkZ)) {
             if (core == null) continue;
             Location loc = core.getLocation();
-            if (loc == null || loc.getWorld() == null) continue;
-            if (!loc.getWorld().equals(player.getWorld())) continue;
+            if (loc == null || loc.getWorld() == null || !loc.getWorld().equals(world)) continue;
 
             boolean collectionHidden = isCollectionHidden(core.getCollectionId());
             boolean foundHidden = shouldHideFoundForPlayer(core, player);
 
-            WrappedBlockState state = null;
             if (bypass && (collectionHidden || foundHidden)) {
-                state = resolveWrappedBlockState(core, player);
-            } else if (!bypass && !collectionHidden && foundHidden) {
-                state = getReplaceBlockState();
-            }
-            if (state == null) continue;
-
-            int y = loc.getBlockY();
-            int sectionIndex = (y - minY) >> 4;
-            if (sectionIndex < 0 || sectionIndex >= sections.length) continue;
-
-            BaseChunk section = sections[sectionIndex];
-            if (section == null) continue;
-
-            int localX = loc.getBlockX() & 0xF;
-            int localY = (y - minY) & 0xF;
-            int localZ = loc.getBlockZ() & 0xF;
-
-            section.set(localX, localY, localZ, state);
-            changed = true;
-
-            if (bypass && (collectionHidden || foundHidden)) {
+                WrappedBlockState state = resolveWrappedBlockState(core, player);
+                if (state == null) continue;
+                sendBlockChangeToPlayer(player, loc, state);
                 scheduleVirtualExtras(player, core, loc);
+            } else if (!bypass && !collectionHidden && foundHidden) {
+                WrappedBlockState replaceState = getReplaceBlockState();
+                if (replaceState != null) sendBlockChangeToPlayer(player, loc, replaceState);
             }
-        }
-
-        if (changed) {
-            wrapper.setColumn(column);
-            wrapper.write();
-            event.markForReEncode(true);
         }
     }
 

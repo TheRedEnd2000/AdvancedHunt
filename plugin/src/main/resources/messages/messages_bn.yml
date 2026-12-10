@@ -152,6 +152,7 @@ command:
       collection_delete: "Kono collection muche felar jonno"
       collection_rename: "Kono collection-er naam bodlanor jonno"
       collection_info: "Kono collection somporke bistorito tottho dekhar jonno"
+      collection_toggle: "Akta collection chalu ba bondho kore"
       rewards: "Apni je treasure-ti dekhchen tar puroshkar ba reward dekhar jonno"
       placeitems: "Place items menu open korar jonno"
       place: "Place mode on/off korar jonno"
@@ -220,6 +221,9 @@ command:
   rename:
     success: "%prefix%&a&e%old_name% &acollection-ti sofol-bhabe &e%new_name% &ae rename kora hoyeche"
     failed: "%prefix%&cCollection rename korte bertho hoyeche. Check korun ager naam-ti thik ache kina ebong notun naam-ti unique kina."
+  toggle:
+    enabled: "%prefix%&aSafolbhabe collection &e%name% &2chalu &akora holo"
+    disabled: "%prefix%&aSafolbhabe collection &e%name% &cbondho &akora holo"
   create:
     success: "%prefix%&a&e%name% &acollection-ti sofol-bhabe toiri kora hoyeche"
     failed: "%prefix%&cCollection toiri korte bertho hoyeche. Ei naam-e hoyto age thekei ekti collection royeche."
