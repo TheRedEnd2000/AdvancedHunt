@@ -15,7 +15,6 @@ import org.bukkit.Bukkit;
 import org.bukkit.Material;
 import org.bukkit.entity.Player;
 import org.bukkit.event.inventory.InventoryClickEvent;
-
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -127,10 +126,13 @@ public class CollectionSettingsMenu extends Menu {
                 .build(), (e) -> {
             if (processing) return;
             processing = true;
-            
+
             collection.setSinglePlayerFind(!collection.isSinglePlayerFind());
             plugin.getCollectionManager().saveCollection(collection).thenRun(() -> {
                 Bukkit.getScheduler().runTask(plugin, () -> {
+                    if (collection.isHideAfterFound()) {
+                        plugin.getTreasureVisibilityManager().refreshHideAfterFound(collection);
+                    }
                     processing = false;
                     this.refresh();
                 });
@@ -142,7 +144,7 @@ public class CollectionSettingsMenu extends Menu {
                 .setDisplayName(plugin.getMessageManager().getMessage("gui.settings.delete.name"))
                 .setLore(plugin.getMessageManager().getMessageList("gui.settings.delete.lore").toArray(new String[0]))
                 .build(), (e) -> {
-            new DeleteCollectionHandlingMenu(playerMenuUtility, plugin, collection)
+            new DeleteCollectionHandlingMenu(playerMenuUtility, plugin, collection,false)
                     .setPreviousMenu(this)
                     .open();
         }, "advancedhunt.admin.collection.delete");
@@ -259,7 +261,10 @@ public class CollectionSettingsMenu extends Menu {
                 new ConfirmationMenu(playerMenuUtility, plugin,
                         plugin.getMessageManager().getMessage("gui.settings.override_treasure_rewards.confirm_title", false,
                                 "%name%", selected.getName()),
-                        (confirmEvent) -> runBulkOverride(selected),
+                        (confirmEvent) -> {
+                            playerMenuUtility.closeInventory();
+                            runBulkOverride(selected);
+                        },
                         (cancelEvent) -> open()
                 ).setPreviousMenu(this).open();
             }, collection).setPreviousMenu(this).open();
@@ -277,17 +282,31 @@ public class CollectionSettingsMenu extends Menu {
         // Hide After Found
         String enabled = plugin.getMessageManager().getMessage("gui.common.enabled", false);
         String disabled = plugin.getMessageManager().getMessage("gui.common.disabled", false);
-        addButton(39, new ItemBuilder(Material.GLASS_BOTTLE)
+        String hafStatus = collection.isHideAfterFound() ? enabled : disabled;
+        String block = plugin.getConfig().getString("treasure-settings.replace-block", "BARRIER").toUpperCase();
+        if (!block.equals("BARRIER") && !block.equals("AIR")) block = "BARRIER";
+        addButton(39, new ItemBuilder(collection.isHideAfterFound() ? Material.POTION : Material.GLASS_BOTTLE)
                 .setDisplayName(plugin.getMessageManager().getMessage("gui.settings.hide_after_found.name", false))
                 .setLore(plugin.getMessageManager().getMessageList("gui.settings.hide_after_found.lore", false,
-                        "%status%", disabled).toArray(new String[0]))
+                        "%status%", hafStatus,"%block%", block).toArray(new String[0]))
+                .hideAdditionalTooltip()
                 .build(), (e) -> {
-            playerMenuUtility.sendMessage("§c§lThis feature is currently in development.");
+            if (processing) return;
+            processing = true;
+
+            collection.setHideAfterFound(!collection.isHideAfterFound());
+            plugin.getCollectionManager().saveCollection(collection).thenRun(() -> {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    plugin.getTreasureVisibilityManager().refreshHideAfterFound(collection);
+                    processing = false;
+                    this.refresh();
+                });
+            });
         });
 
         // Hide When Not Available
         String hideStatus = collection.isHideWhenNotAvailable() ? enabled : disabled;
-        addButton(40, new ItemBuilder(collection.isHideWhenNotAvailable() ? Material.GLASS : Material.GLASS_BOTTLE)
+        addButton(40, new ItemBuilder(collection.isHideWhenNotAvailable() ? Material.EXPERIENCE_BOTTLE : Material.GLASS_BOTTLE)
                 .setDisplayName(plugin.getMessageManager().getMessage("gui.settings.hide_when_not_available.name", false))
                 .setLore(plugin.getMessageManager().getMessageList("gui.settings.hide_when_not_available.lore", false,
                         "%status%", hideStatus).toArray(new String[0]))

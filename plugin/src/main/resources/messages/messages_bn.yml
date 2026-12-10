@@ -1,4 +1,4 @@
-config-version: 2
+config-version: 2.2
 
 common:
   treasure: "Treasure"
@@ -152,6 +152,7 @@ command:
       collection_delete: "Kono collection muche felar jonno"
       collection_rename: "Kono collection-er naam bodlanor jonno"
       collection_info: "Kono collection somporke bistorito tottho dekhar jonno"
+      collection_toggle: "Akta collection chalu ba bondho kore"
       rewards: "Apni je treasure-ti dekhchen tar puroshkar ba reward dekhar jonno"
       placeitems: "Place items menu open korar jonno"
       place: "Place mode on/off korar jonno"
@@ -168,6 +169,7 @@ command:
       debug_placecollection_random: "Debug: Random bhabe treasure place korar jonno"
       debug_placecollection_plane: "Debug: Somantoral Grid e treasure place korar jonno"
       debug_removecollectionplaced: "Debug: Collection-er sob placed treasure muche felar jonno"
+      debug_inspect: "Debug: Apni je treasure-ti dekhchen tar stored data dekhar jonno"
     minecraft:
       help: "&6AdvancedHunt &8- &7Help"
       command: "Command"
@@ -197,7 +199,7 @@ command:
   bypass:
     enabled: "%prefix%&aTreasure bypass chalu kora hoyeche."
     disabled: "%prefix%&cTreasure bypass bondho kora hoyeche."
-    usage: "%prefix%&eBebohar: /ah bypass <on|off>"
+    usage: "%prefix%&eBebohar: /ah bypass [on|off]"
   list:
     header: "&6Available Collection-shomuho:"
     format: "&7- &e%collection%"
@@ -219,6 +221,9 @@ command:
   rename:
     success: "%prefix%&a&e%old_name% &acollection-ti sofol-bhabe &e%new_name% &ae rename kora hoyeche"
     failed: "%prefix%&cCollection rename korte bertho hoyeche. Check korun ager naam-ti thik ache kina ebong notun naam-ti unique kina."
+  toggle:
+    enabled: "%prefix%&aSafolbhabe collection &e%name% &2chalu &akora holo"
+    disabled: "%prefix%&aSafolbhabe collection &e%name% &cbondho &akora holo"
   create:
     success: "%prefix%&a&e%name% &acollection-ti sofol-bhabe toiri kora hoyeche"
     failed: "%prefix%&cCollection toiri korte bertho hoyeche. Ei naam-e hoyto age thekei ekti collection royeche."
@@ -398,6 +403,45 @@ gui:
     title: "&8Treasure Puroshkar-somuho"
     collection_title: "&8Sompurno-korar-porer Puroshkar-somuho"
     preset_title: "&8Puroshkar-er Preset"
+    treasure_info:
+      name: "&eTransure Tothho"
+      lore:
+        - "&8▸ &7Ei treasure-er nijer alada data ache."
+        - "&8▸ &7PlaceholderAPI-te UUID use korun."
+        - ""
+        - "&8┌ &7UUID"
+        - "&8└ &b%uuid%"
+        - ""
+        - "&e▶ Bistarito dekhte click korun."
+      info:
+        lines:
+          - ""
+          - "&6&l━━━━━━ Treasure Tothho ━━━━━━"
+          - ""
+          - "&8▸ &7UUID"
+          - "&f  %uuid%"
+          - ""
+          - "&8▸ &7Puroshkar: &e%count%"
+          - "&8▸ &7Material: &e%block%"
+          - "&8▸ &7Block State: &e%blockStateLine%"
+          - "&8▸ &7Obasthaan: &e%location%"
+          - ""
+          - "&8▸ &7NBT Data"
+          - "&f  %nbtData%"
+          - ""
+          - "&8▸ &7PlaceholderAPI: &e%advancedhunt_has_found_<treasure_id>%"
+          - ""
+          - "&8▸ &6&l[SHOB DATA COPY KORUN]"
+          - ""
+        uuid: "%uuid%"
+        nbt: "%nbtData%"
+        block_states: "&8(%block_states%)"
+        block_states_line: "%block_states%"
+        location: "%x%, %y%, %z% &8: &7%world%"
+        click_to_copy_uuid: "&eUUID copy korte click korun"
+        click_to_copy_nbt: "&eNBT copy korte click korun"
+        click_to_copy_blockstate: "&eBlock State copy korte click korun"
+        click_to_copy_all: "&eShob data copy korte click korun"
     open_reward_option_menu:
       title: "&8Puroskar ba Reward-er Options"
       name: "&6+ Puroshkar ba Reward jog korun"
@@ -494,31 +538,57 @@ gui:
     add_item:
       name: "&a+ Item Reward jog korte ekhane click korun"
       lore:
-        - "&7Ei treasure-er jonno ekti item"
-        - "&7reward hishebe jog korte ekhane click korun."
+        - "&7Available placeholders:"
+        - "&f  %player% &8- &7Player-er naam"
+        - "&f  %found_treasures% &8- &7Khuje pawa treasure"
+        - "&f  %max_treasures% &8- &7Mot treasure"
+        - "&f  %remaining_treasures% &8- &7Baki thaka treasure"
+        - "&f  %chance% &8- &7Reward-er sujog"
+        - "&f  %item% &8- &7Item-er naam"
+        - "&f  \\n &8- &7Notun line"
+        - "&f  & &8- &7Color code ebong hex color"
     add_command:
       name: "&a+ Command Reward jog korte ekhane click korun"
       lore:
         - "&7Ei treasure-er jonno ekti command"
         - "&7reward hishebe jog korte ekhane click korun."
         - ""
-        - "&7Player-er naam-er jonno &f%player% &7bebohar korun."
+        - "&7Available placeholders:"
+        - "&f  %player% &8- &7Player-er naam"
+        - "&f  %found_treasures% &8- &7Khuje pawa treasure"
+        - "&f  %max_treasures% &8- &7Mot treasure"
+        - "&f  %remaining_treasures% &8- &7Baki thaka treasure"
+        - "&f  %chance% &8- &7Reward-er sujog"
+        - "&f  \\n &8- &7Notun line"
+        - "&f  & &8- &7Color code ebong hex color"
     add_chat_message:
       name: "&a+ Chat Message Reward jog korte ekhane click korun"
       lore:
         - "&7Ei treasure-er jonno ekti chat message"
         - "&7reward hishebe jog korte ekhane click korun."
         - ""
-        - "&7Player-er naam-er jonno &f%player% &7bebohar korun."
-        - "&7Color code ebong hex-er jonno &f& &7bebohar korun."
+        - "&7Available placeholders:"
+        - "&f  %player% &8- &7Player-er naam"
+        - "&f  %found_treasures% &8- &7Khuje pawa treasure"
+        - "&f  %max_treasures% &8- &7Mot treasure"
+        - "&f  %remaining_treasures% &8- &7Baki thaka treasure"
+        - "&f  %chance% &8- &7Reward-er sujog"
+        - "&f  \\n &8- &7Notun line"
+        - "&f  & &8- &7Color code ebong hex color"
     add_broadcast_message:
       name: "&a+ Broadcast Message Reward jog korte ekhane click korun"
       lore:
         - "&7Ekti broadcast message jog korte ekhane click"
         - "&7korun ja sob player-ra dekhte pabe."
         - ""
-        - "&7Player-er naam-er jonno &f%player% &7bebohar korun."
-        - "&7Color code ebong hex-er jonno &f& &7bebohar korun."
+        - "&7Available placeholders:"
+        - "&f  %player% &8- &7Player-er naam"
+        - "&f  %found_treasures% &8- &7Khuje pawa treasure"
+        - "&f  %max_treasures% &8- &7Mot treasure"
+        - "&f  %remaining_treasures% &8- &7Baki thaka treasure"
+        - "&f  %chance% &8- &7Reward-er sujog"
+        - "&f  \\n &8- &7Notun line"
+        - "&f  & &8- &7Color code ebong hex color"
     # Chat prompts
     editor:
       title: "&8Reward #%number%"
@@ -623,6 +693,11 @@ gui:
             - "&7firiye newar jonno ekhane click korun."
   collection_content:
     title: "&8Collection Content"
+    no_treasures:
+      name: "&7Kono Treasure nei"
+      lore:
+        - "&7Ei collection-er jonno ekhono kono"
+        - "&7treasure thik kora hoyni."
     treasure_item:
       name: "&6Treasure #%number%"
       lore:
@@ -649,6 +724,43 @@ gui:
       title: "&8Memory Game"
       button:
         name: "&fButton %number%"
+    spot:
+      title: "&bItem Gula Khujo"
+      item:
+        name: "&e&l★ Amake mone rakho!"
+        found: "&a&l✔ Pawa gese!"
+    oddoneout:
+      title: "&dBhinnodhormi Ta Khujo"
+      odd:
+        name: "&c&l? Ami alada!"
+      timer: "&e%seconds%s"
+    order:
+      title: "&5Sequence"
+      sequence:
+        name: "&ePosition %pos%"
+      empty:
+        name: "&8[ Khali ]"
+      palette:
+        name: "&a&l➤ Amake select koro"
+      placed:
+        name: "&f&l✔ Bosano hoyeche (#%pos%)"
+    sliderpuzzle:
+      title: "&9Slider Puzzle"
+      tile:
+        name: "&fTile %number%"
+      empty:
+        name: "&8[ Khali ]"
+    higherlower:
+      title: "&6Boro na Choto?"
+      number:
+        active: "&a%n% &7— Click kore onuman koro"
+        eliminated: "&c%n% &7— Bad pore gese"
+      guesses:
+        remaining: "&e%left% ta onuman baki achee"
+      feedback:
+        neutral: "&7Ekta songkha onuman koro!"
+        higher: "&a&l▲ Aro boro!"
+        lower: "&c&l▼ Aro choto!"
   treasure_action:
     title: "&8Treasure Actions"
     teleport:
@@ -727,7 +839,7 @@ gui:
         - ""
         - "&8Leaderboard-ti swongkriyobhabe update hoy"
   progress:
-    title: "&8Progress: %collection% &7[&e%progress%&7/&e%total% &7- &e%percentage%&7%]"
+    title: "&8Progress: %collection%"
     loading: "&7Apnar progress load hocche..."
     no_treasures:
       name: "&7Kono Treasure nei"
@@ -899,6 +1011,9 @@ gui:
         - "&7Eta chalu thakle,"
         - "&7jei treasure gulo apni agei khuje peyechen"
         - "&7segulo list-e dekhabe na."
+        - ""
+        - "&7Bortoman-e bodle felar block-ti holo: &f%block%"
+        - "&8Config.yml theke eti poriborton kora jabe!"
         - ""
         - "&8&m                    "
         - "&7Eta apnake khoja baki thaka treasure gulo"
@@ -1778,8 +1893,28 @@ minigame:
     watch: "%prefix%&eSequence-ti khub bhalo bhabe dekhun!"
     repeat: "%prefix%&aEkhon sequence-ti repeat korun!"
     wrong: "%prefix%&cBhul sequence! Game Over."
+  spot:
+    memorise: "%prefix%&eItem gular esthan mone rakho!"
+    find: "%prefix%&aShob lukano item gula khuje ber koro!"
+    wrong: "%prefix%&cBhul slot! Eta kono lukano item chilo na."
+  oddoneout:
+    find: "%prefix%&eRound &f%round%&e/&f%max% &8— &aBhinnodhormi item ta khuje ber koro!"
+    timeout: "%prefix%&cOnek deri hoye geche! Shomoy shesh."
+    wrong: "%prefix%&cBhul! Eta bhinnodhormi item chilo na."
+  order:
+    memorise: "%prefix%&eRound &f%round%&e/&f%max% &8— &eSequence ta mone rakho!"
+    recreate: "%prefix%&aNicher palette use kore sequence ta abar banao!"
+    wrong: "%prefix%&cBhul! Eta sothik item chilo na."
+  sliderpuzzle:
+    start: "%prefix%&eTile gula slide kore thik order (1-8) e ano!"
+  higherlower:
+    start: "%prefix%&eAmi &f1&e theke &f%max%&e er moddhe ekta songkha bhabtesi. Tumi &f%guesses% &bar onuman korte parbe!"
+    correct: "%prefix%&a&lSothik! &7Number ta chilo &f%n%&7."
+    higher: "%prefix%&a▲ Aro boro! &7Aro &f%left% &7ta onuman baki ache."
+    lower: "%prefix%&c▼ Aro choto! &7Aro &f%left% &7ta onuman baki ache."
+    lose: "%prefix%&c&lKhela sesh! &7Songkha-ti chilo &f%n%&7."
   error:
-    invalid_type: "%prefix%&cMinigame-er dhoron thik nei. Available: REACTION, MEMORY"
+    invalid_type: "%prefix%&cMinigame-er dhoron thik nei. Available: REACTION, MEMORY, SPOT, ADDONEOUT, ORDER, SLIDERPUZZLE, HIGHERLOWER"
 
 proximity:
   near_treasure: "&eApni ekti treasure-er khub kache achen!"

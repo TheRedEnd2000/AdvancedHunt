@@ -172,14 +172,15 @@ public class TreasureManager {
     public CompletableFuture<Void> updateTreasure(Treasure oldTreasure, Treasure newTreasure) {
         // Save first, then update cache only on success
         return repository.saveTreasure(newTreasure).thenRun(() -> {
-            // Add new treasure to cache
+            // Remove the old entry first so same-ID updates do not leave stale chunk/collection entries.
+            removeCoreFromCache(oldTreasure.getId(), oldTreasure.getCollectionId(), oldTreasure.getLocation());
+
+            // Add the replacement treasure to cache.
             TreasureCore core = TreasureCore.from(newTreasure);
             addCoreToCache(core);
             fullTreasureCache.put(newTreasure.getId(), newTreasure);
             
-            // Remove old entry only if IDs are different (location/collection changed)
             if (!oldTreasure.getId().equals(newTreasure.getId())) {
-                removeCoreFromCache(oldTreasure.getId(), oldTreasure.getCollectionId(), oldTreasure.getLocation());
                 fullTreasureCache.invalidate(oldTreasure.getId());
             }
         });
@@ -235,7 +236,7 @@ public class TreasureManager {
         final int total = cores.size();
         final int effectiveBatchSize = Math.max(1, batchSize);
         final int[] completed = {0};
-        final int[] nextPercentToReport = {10};
+        final int[] nextPercentToReport = {0};
 
         CompletableFuture<Void> chain = CompletableFuture.completedFuture(null);
         for (int i = 0; i < cores.size(); i += effectiveBatchSize) {
@@ -275,7 +276,7 @@ public class TreasureManager {
                     int percent = (int) ((completed[0] * 100L) / total);
                     while (percent >= nextPercentToReport[0] && nextPercentToReport[0] < 100) {
                         progressCallback.accept(nextPercentToReport[0], completed[0]);
-                        nextPercentToReport[0] += 10;
+                        nextPercentToReport[0] += 1;
                     }
                 });
             });
@@ -440,6 +441,10 @@ public class TreasureManager {
     // ==================== UTILITY METHODS ====================
 
     private boolean locationsEqual(Location l1, Location l2) {
+        if (l1 == null || l2 == null || l1.getWorld() == null || l2.getWorld() == null) {
+            return false;
+        }
+
         return l1.getWorld().getName().equals(l2.getWorld().getName()) &&
                 l1.getBlockX() == l2.getBlockX() &&
                 l1.getBlockY() == l2.getBlockY() &&

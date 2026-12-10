@@ -15,12 +15,13 @@ import de.theredend2000.advancedhunt.menu.reward.RewardsMenu;
 import de.theredend2000.advancedhunt.model.*;
 import de.theredend2000.advancedhunt.model.Collection;
 import de.theredend2000.advancedhunt.platform.PlatformAccess;
-import de.theredend2000.advancedhunt.util.CronUtils;
-import de.theredend2000.advancedhunt.util.MaterialUtils;
-import de.theredend2000.advancedhunt.util.MessageUtils;
-import de.theredend2000.advancedhunt.util.ParticleUtils;
+import de.theredend2000.advancedhunt.util.*;
 import de.tr7zw.nbtapi.NBT;
 import de.tr7zw.nbtapi.iface.ReadableNBT;
+import net.md_5.bungee.api.chat.BaseComponent;
+import net.md_5.bungee.api.chat.ClickEvent;
+import net.md_5.bungee.api.chat.HoverEvent;
+import net.md_5.bungee.api.chat.TextComponent;
 import org.bukkit.*;
 import org.bukkit.block.Block;
 import org.bukkit.block.BlockState;
@@ -30,6 +31,7 @@ import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Entity;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.inventory.meta.BlockStateMeta;
 import org.bukkit.inventory.meta.ItemMeta;
 import org.bukkit.inventory.meta.SkullMeta;
 import org.bukkit.persistence.PersistentDataType;
@@ -38,6 +40,9 @@ import org.bukkit.scheduler.BukkitRunnable;
 import org.incendo.cloud.Command;
 import org.incendo.cloud.component.CommandComponent;
 import org.incendo.cloud.description.CommandDescription;
+import org.incendo.cloud.help.HelpHandler;
+import org.incendo.cloud.help.HelpQuery;
+import org.incendo.cloud.help.result.*;
 import org.incendo.cloud.paper.LegacyPaperCommandManager;
 import org.incendo.cloud.parser.standard.IntegerParser;
 import org.incendo.cloud.parser.standard.StringParser;
@@ -56,21 +61,36 @@ import java.util.stream.Collectors;
 
 public class AdvancedHuntCommand {
 
-    private static final String DEBUG_PLACED_MARKER = "AH_DEBUG_PLACED";
+    private static final int HELP_PAGE_SIZE = 6;
+    private static final int HELP_HEADER_LENGTH = 46;
+
+    private static final class HelpRequest {
+        private final String query;
+        private final int page;
+
+        private HelpRequest(String query, int page) {
+            this.query = query;
+            this.page = page;
+        }
+
+        private String query() {
+            return query;
+        }
+
+        private int page() {
+            return page;
+        }
+    }
 
     private static final class PaletteEntry {
         private final Material type;
         private final PlayerProfile ownerProfile;
-        private final String materialName;
-        private final String blockState;
-        private final String nbtData;
+        private final String blockEntityNbt;
 
-        private PaletteEntry(Material type, PlayerProfile ownerProfile, String materialName, String blockState, String nbtData) {
+        private PaletteEntry(Material type, PlayerProfile ownerProfile, String blockEntityNbt) {
             this.type = type;
             this.ownerProfile = ownerProfile;
-            this.materialName = materialName;
-            this.blockState = blockState;
-            this.nbtData = nbtData;
+            this.blockEntityNbt = blockEntityNbt;
         }
 
         private Material type() {
@@ -81,16 +101,8 @@ public class AdvancedHuntCommand {
             return ownerProfile;
         }
 
-        private String materialName() {
-            return materialName;
-        }
-
-        private String blockState() {
-            return blockState;
-        }
-
-        private String nbtData() {
-            return nbtData;
+        private String blockEntityNbt() {
+            return blockEntityNbt;
         }
     }
 
@@ -138,7 +150,7 @@ public class AdvancedHuntCommand {
                         .commandDescription(desc("help"))
                         .handler(context -> {
                             String query = context.getOrDefault("query", "");
-                            plugin.getMinecraftHelp().queryCommands(query, context.sender());
+                            sendHelp(context.sender(), query);
                         })
         );
 
@@ -163,10 +175,10 @@ public class AdvancedHuntCommand {
         commandManager.command(
             playerBuilder()
                 .literal("bypass")
-                .required("state", StringParser.stringParser(), bypassSuggestions)
+                .optional("state", StringParser.stringParser(), bypassSuggestions)
                 .permission("advancedhunt.treasure.bypass")
                 .commandDescription(desc("bypass"))
-                .handler(context -> toggleBypass((Player) context.sender(), context.get("state")))
+                .handler(context -> toggleBypass((Player) context.sender(), context.<String>optional("state").orElse(null)))
         );
 
         commandManager.command(
@@ -212,6 +224,16 @@ public class AdvancedHuntCommand {
                         .permission("advancedhunt.admin.collection.edit")
                         .commandDescription(desc("collection_edit"))
                         .handler(context -> editCollection((Player) context.sender(), context.get("name")))
+        );
+
+        commandManager.command(
+                baseBuilder()
+                        .literal("collection")
+                        .literal("toggle")
+                        .required("name", StringParser.stringParser(), collectionsSuggestions)
+                        .permission("advancedhunt.admin.collection.edit")
+                        .commandDescription(desc("collection_edit"))
+                        .handler(context -> toggleCollection(context.sender(), context.get("name")))
         );
 
         commandManager.command(
@@ -447,6 +469,15 @@ public class AdvancedHuntCommand {
         commandManager.command(
                 playerBuilder()
                         .literal("debug")
+                .literal("inspect")
+                .permission("advancedhunt.admin")
+                .commandDescription(desc("debug_inspect"))
+                .handler(context -> debugInspectTreasure((Player) context.sender()))
+        );
+
+        commandManager.command(
+            playerBuilder()
+                .literal("debug")
                         .literal("glow")
                         .permission("advancedhunt.admin")
                         .handler(context -> glowBlock((Player) context.sender()))
@@ -557,7 +588,11 @@ public class AdvancedHuntCommand {
     private void toggleBypass(Player player, String stateRaw) {
         if (player == null) return;
         if (stateRaw == null || stateRaw.isEmpty()) {
-            player.sendMessage(plugin.getMessageManager().getMessage("command.bypass.usage"));
+            boolean enableBypass = !plugin.getTreasureVisibilityManager().isBypassEnabled(player);
+            plugin.getTreasureVisibilityManager().setBypass(player, enableBypass);
+            player.sendMessage(plugin.getMessageManager().getMessage(enableBypass
+                    ? "command.bypass.enabled"
+                    : "command.bypass.disabled"));
             return;
         }
 
@@ -618,6 +653,341 @@ public class AdvancedHuntCommand {
         return baseBuilder().senderType(Player.class);
     }
 
+    private void sendHelp(CommandSender sender, String rawQuery) {
+        HelpRequest request = parseHelpRequest(rawQuery);
+        HelpHandler<CommandSender> helpHandler = plugin.createHelpHandler();
+        HelpQueryResult<CommandSender> result = helpHandler.query(HelpQuery.of(sender, request.query()));
+
+        if (result instanceof IndexCommandResult) {
+            sendIndexHelp(sender, request, (IndexCommandResult<CommandSender>) result);
+            return;
+        }
+
+        if (result instanceof MultipleCommandResult) {
+            sendMultipleHelp(sender, request, (MultipleCommandResult<CommandSender>) result);
+            return;
+        }
+
+        if (result instanceof VerboseCommandResult) {
+            sendVerboseHelp(sender, (VerboseCommandResult<CommandSender>) result);
+            return;
+        }
+
+        sender.sendMessage(plugin.getMessageManager().getMessage("error.generic"));
+    }
+
+    private HelpRequest parseHelpRequest(String rawQuery) {
+        String safeQuery = rawQuery == null ? "" : rawQuery.trim();
+        if (safeQuery.isEmpty()) {
+            return new HelpRequest("", 1);
+        }
+
+        String[] splitQuery = safeQuery.split("\\s+");
+        String pageText = splitQuery[splitQuery.length - 1];
+        try {
+            int page = Integer.parseInt(pageText);
+            String query = safeQuery.equals(pageText)
+                    ? ""
+                    : safeQuery.substring(0, safeQuery.lastIndexOf(pageText)).trim();
+            return new HelpRequest(query, page);
+        } catch (NumberFormatException ignored) {
+            return new HelpRequest(safeQuery, 1);
+        }
+    }
+
+    private void sendIndexHelp(CommandSender sender, HelpRequest request, IndexCommandResult<CommandSender> result) {
+        if (result.isEmpty()) {
+            sendNoResults(sender, request.query());
+            return;
+        }
+
+        List<CommandEntry<CommandSender>> entries = result.entries();
+        int pageSize = HELP_PAGE_SIZE;
+        int maxPages = Math.max(1, (entries.size() + pageSize - 1) / pageSize);
+        if (request.page() < 1 || request.page() > maxPages) {
+            sendPageOutOfRange(sender, request.page(), maxPages);
+            return;
+        }
+
+        int start = (request.page() - 1) * pageSize;
+        int end = Math.min(start + pageSize, entries.size());
+
+        sendHelpHeader(sender, request.query(), request.page(), maxPages);
+        TextComponent availableCommands = new TextComponent("");
+        availableCommands.addExtra(helpBranch(true));
+        availableCommands.addExtra(legacyText(" " + plugin.getMessageManager()
+                .getMessage("command.help.minecraft.available_commands", false)));
+        availableCommands.addExtra(text(":", net.md_5.bungee.api.ChatColor.GRAY));
+        sendHelpLine(sender, availableCommands);
+
+        for (int index = start; index < end; index++) {
+            CommandEntry<CommandSender> entry = entries.get(index);
+            TextComponent row = new TextComponent("   ");
+            row.addExtra(helpBranch(index == end - 1 || index == entries.size() - 1));
+            TextComponent syntax = text(" /" + entry.syntax(), net.md_5.bungee.api.ChatColor.YELLOW);
+            String hoverText = entry.command().commandDescription() == null
+                    || entry.command().commandDescription().isEmpty()
+                    ? plugin.getMessageManager().getMessage("command.help.minecraft.click_to_show_help", false)
+                    : describe(entry);
+            syntax.setHoverEvent(helpHoverText(hoverText));
+            syntax.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND,
+                    helpCommandPrefix() + " " + entry.syntax()));
+            row.addExtra(syntax);
+            sendHelpLine(sender, row);
+        }
+
+        sendHelpFooter(sender, request.query(), request.page(), maxPages);
+    }
+
+    private void sendMultipleHelp(CommandSender sender, HelpRequest request, MultipleCommandResult<CommandSender> result) {
+        List<String> suggestions = result.childSuggestions();
+        if (suggestions.isEmpty()) {
+            sendNoResults(sender, request.query());
+            return;
+        }
+
+        int pageSize = HELP_PAGE_SIZE;
+        int maxPages = Math.max(1, (suggestions.size() + pageSize - 1) / pageSize);
+        if (request.page() < 1 || request.page() > maxPages) {
+            sendPageOutOfRange(sender, request.page(), maxPages);
+            return;
+        }
+
+        int start = (request.page() - 1) * pageSize;
+        int end = Math.min(start + pageSize, suggestions.size());
+
+        sendHelpHeader(sender, request.query(), request.page(), maxPages);
+        TextComponent path = new TextComponent("");
+        path.addExtra(helpBranch(true));
+        path.addExtra(text(" /" + result.longestPath(), net.md_5.bungee.api.ChatColor.YELLOW));
+        sendHelpLine(sender, path);
+
+        for (int index = start; index < end; index++) {
+            String suggestion = suggestions.get(index);
+            TextComponent row = new TextComponent(repeatSpaces(result.longestPath().length()));
+            row.addExtra(helpBranch(index == end - 1 || index == suggestions.size() - 1));
+            TextComponent suggestionText = text(" /" + suggestion, net.md_5.bungee.api.ChatColor.YELLOW);
+            suggestionText.setHoverEvent(helpHoverText(plugin.getMessageManager()
+                    .getMessage("command.help.minecraft.click_to_show_help", false)));
+            suggestionText.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND,
+                    helpCommandPrefix() + " " + suggestion));
+            row.addExtra(suggestionText);
+            sendHelpLine(sender, row);
+        }
+
+        sendHelpFooter(sender, request.query(), request.page(), maxPages);
+    }
+
+    private void sendVerboseHelp(CommandSender sender, VerboseCommandResult<CommandSender> result) {
+        CommandEntry<CommandSender> entry = result.entry();
+        sendHelpHeader(sender, result.query().query(), 1, 1, false);
+
+        TextComponent command = new TextComponent("");
+        command.addExtra(helpBranch(true));
+        command.addExtra(legacyText(" " + plugin.getMessageManager()
+                .getMessage("command.help.minecraft.command", false) + ": "));
+        command.addExtra(text("/" + entry.syntax(), net.md_5.bungee.api.ChatColor.YELLOW));
+        sendHelpLine(sender, command);
+
+        TextComponent description = new TextComponent("   ");
+        description.addExtra(helpBranch(entry.command().components().size() <= 1));
+        description.addExtra(legacyText(" " + plugin.getMessageManager()
+                .getMessage("command.help.minecraft.description", false) + ": "));
+        description.addExtra(legacyText(describe(entry)));
+        sendHelpLine(sender, description);
+
+        if (entry.command().components().size() > 1) {
+            TextComponent arguments = new TextComponent("   ");
+            arguments.addExtra(helpBranch(true));
+            arguments.addExtra(legacyText(" " + plugin.getMessageManager()
+                    .getMessage("command.help.minecraft.arguments", false) + ":"));
+            sendHelpLine(sender, arguments);
+
+            Iterator<CommandComponent<CommandSender>> components = entry.command().components().iterator();
+            if (components.hasNext()) {
+                components.next();
+            }
+            while (components.hasNext()) {
+                CommandComponent<CommandSender> component = components.next();
+                String syntax = commandManager.commandSyntaxFormatter()
+                        .apply(sender, Collections.singletonList(component), null);
+                TextComponent argument = new TextComponent("       ");
+                argument.addExtra(helpBranch(!components.hasNext()));
+                argument.addExtra(text(" " + syntax, net.md_5.bungee.api.ChatColor.YELLOW));
+                if (component.optional()) {
+                    argument.addExtra(text(" (" + plugin.getMessageManager()
+                            .getMessage("command.help.minecraft.optional", false) + ")",
+                            net.md_5.bungee.api.ChatColor.YELLOW));
+                }
+                if (!component.description().isEmpty()) {
+                    argument.addExtra(text(" - ", net.md_5.bungee.api.ChatColor.DARK_GRAY));
+                    argument.addExtra(legacyText(component.description().textDescription()));
+                }
+                sendHelpLine(sender, argument);
+            }
+        }
+
+        sendSimpleHelpFooter(sender);
+    }
+
+    private void sendNoResults(CommandSender sender, String query) {
+        sendHelpHeader(sender, query, 1, 1, false);
+        TextComponent noResults = new TextComponent("");
+        noResults.addExtra(legacyText(plugin.getMessageManager()
+                .getMessage("command.help.minecraft.no_results_for_query", false) + ": \""));
+        noResults.addExtra(text("/" + (query == null ? "" : query), net.md_5.bungee.api.ChatColor.AQUA));
+        noResults.addExtra(text("\"", net.md_5.bungee.api.ChatColor.GRAY));
+        sendHelpLine(sender, noResults);
+        sendSimpleHelpFooter(sender);
+    }
+
+    private void sendHelpHeader(CommandSender sender, String query, int page, int maxPages) {
+        sendHelpHeader(sender, query, page, maxPages, true);
+    }
+
+    private void sendHelpHeader(CommandSender sender, String query, int page, int maxPages, boolean paginated) {
+        TextComponent title = legacyText(plugin.getMessageManager().getMessage("command.help.minecraft.help", false));
+        if (paginated) {
+            title.addExtra(text(" (", net.md_5.bungee.api.ChatColor.YELLOW));
+            title.addExtra(text(String.valueOf(page), net.md_5.bungee.api.ChatColor.GRAY));
+            title.addExtra(text("/", net.md_5.bungee.api.ChatColor.YELLOW));
+            title.addExtra(text(String.valueOf(maxPages), net.md_5.bungee.api.ChatColor.GRAY));
+            title.addExtra(text(")", net.md_5.bungee.api.ChatColor.YELLOW));
+        }
+        sendHelpLine(sender, centeredHelpHeader(title));
+
+        TextComponent queryLine = legacyText(plugin.getMessageManager()
+                .getMessage("command.help.minecraft.showing_results_for_query", false) + ": \"");
+        queryLine.addExtra(text("/" + (query == null ? "" : query), net.md_5.bungee.api.ChatColor.AQUA));
+        queryLine.addExtra(text("\"", net.md_5.bungee.api.ChatColor.GRAY));
+        sendHelpLine(sender, queryLine);
+    }
+
+    private void sendHelpFooter(CommandSender sender, String query, int page, int maxPages) {
+        if (maxPages == 1) {
+            sendSimpleHelpFooter(sender);
+            return;
+        }
+
+        TextComponent buttons = new TextComponent("");
+        if (page > 1) {
+            buttons.addExtra(helpPageButton('\u2190',
+                    pageCommand(query, page - 1), "command.help.minecraft.click_for_previous_page"));
+            buttons.addExtra(helpLine(3));
+        }
+        buttons.addExtra(helpPageButton('\u2192',
+                pageCommand(query, page + 1), "command.help.minecraft.click_for_next_page"));
+        sendHelpLine(sender, centeredHelpHeader(buttons));
+    }
+
+    private void sendSimpleHelpFooter(CommandSender sender) {
+        sendHelpLine(sender, centeredHelpHeader(null));
+    }
+
+    private void sendPageOutOfRange(CommandSender sender, int page, int maxPages) {
+        TextComponent message = legacyText(plugin.getMessageManager()
+                .getMessage("command.help.minecraft.page_out_of_range", false));
+        message.addExtra(text(" (" + page + "/" + maxPages + ")", net.md_5.bungee.api.ChatColor.GRAY));
+        sendHelpLine(sender, message);
+    }
+
+    private TextComponent helpPageButton(char icon, String command, String hoverKey) {
+        TextComponent button = new TextComponent("");
+        button.addExtra(text(" ", net.md_5.bungee.api.ChatColor.GRAY));
+        button.addExtra(text("[", net.md_5.bungee.api.ChatColor.DARK_GRAY));
+        button.addExtra(text(String.valueOf(icon), net.md_5.bungee.api.ChatColor.YELLOW));
+        button.addExtra(text("]", net.md_5.bungee.api.ChatColor.DARK_GRAY));
+        button.addExtra(text(" ", net.md_5.bungee.api.ChatColor.GRAY));
+        button.setClickEvent(new ClickEvent(ClickEvent.Action.RUN_COMMAND, command));
+        button.setHoverEvent(helpHoverText(plugin.getMessageManager().getMessage(hoverKey, false)));
+        return button;
+    }
+
+    private HoverEvent helpHoverText(String message) {
+        String translated = ChatColor.translateAlternateColorCodes('&', message == null ? "" : message);
+        return new HoverEvent(HoverEvent.Action.SHOW_TEXT,
+                TextComponent.fromLegacyText(translated, net.md_5.bungee.api.ChatColor.GRAY));
+    }
+
+    private String pageCommand(String query, int page) {
+        String command = helpCommandPrefix();
+        if (query != null && !query.trim().isEmpty()) {
+            command += " " + query.trim();
+        }
+        return command + " " + page;
+    }
+
+    private String helpCommandPrefix() {
+        String[] parts = plugin.getConfig().getString("command.name", "advancedhunt|ah").split("\\|");
+        return "/" + parts[0] + " help";
+    }
+
+    private TextComponent centeredHelpHeader(TextComponent title) {
+        if (title == null) {
+            return helpLine(HELP_HEADER_LENGTH);
+        }
+        int sideLength = Math.max(0, (HELP_HEADER_LENGTH - BaseComponent.toPlainText(title).length()) / 2);
+        TextComponent header = new TextComponent("");
+        header.addExtra(helpLine(sideLength));
+        header.addExtra(title);
+        header.addExtra(helpLine(sideLength));
+        return header;
+    }
+
+    private TextComponent helpLine(int length) {
+        TextComponent line = text(repeat("-", length), net.md_5.bungee.api.ChatColor.GOLD);
+        line.setStrikethrough(true);
+        return line;
+    }
+
+    private TextComponent helpBranch(boolean last) {
+        return text(last ? "\u2514\u2500" : "\u251C\u2500", net.md_5.bungee.api.ChatColor.DARK_GRAY);
+    }
+
+    private TextComponent legacyText(String message) {
+        String translated = ChatColor.translateAlternateColorCodes('&', message == null ? "" : message);
+        TextComponent root = new TextComponent("");
+        for (BaseComponent component : TextComponent.fromLegacyText(
+                translated, net.md_5.bungee.api.ChatColor.GRAY)) {
+            root.addExtra(component);
+        }
+        return root;
+    }
+
+    private TextComponent text(String value, net.md_5.bungee.api.ChatColor color) {
+        TextComponent component = new TextComponent(value);
+        component.setColor(color);
+        return component;
+    }
+
+    private void sendHelpLine(CommandSender sender, BaseComponent message) {
+        if (sender instanceof Player) {
+            ((Player) sender).spigot().sendMessage(message);
+        } else {
+            sender.sendMessage(message.toLegacyText());
+        }
+    }
+
+    private String repeat(String value, int count) {
+        StringBuilder repeated = new StringBuilder(value.length() * count);
+        for (int i = 0; i < count; i++) {
+            repeated.append(value);
+        }
+        return repeated.toString();
+    }
+
+    private String repeatSpaces(int count) {
+        return repeat(" ", count);
+    }
+
+    private String describe(CommandEntry<CommandSender> entry) {
+        CommandDescription description = entry.command().commandDescription();
+        if (description == null || description.isEmpty()) {
+            return plugin.getMessageManager().getMessage("command.help.minecraft.no_description", false);
+        }
+        return description.description().textDescription();
+    }
+
     private void withCollection(CommandSender sender, String collectionName, Consumer<Collection> action) {
         Optional<Collection> collectionOpt = plugin.getCollectionManager().getCollectionByName(collectionName);
         if (collectionOpt.isPresent()) {
@@ -669,6 +1039,7 @@ public class AdvancedHuntCommand {
         plugin.reloadConfig();
         plugin.getMessageManager().reloadMessages();
         plugin.getSoundManager().reload();
+        plugin.getTreasureVisibilityManager().reloadReplaceBlock();
 
         // Storage backend (supports storage.type swap)
         plugin.reloadStorageBackend();
@@ -825,33 +1196,58 @@ public class AdvancedHuntCommand {
         );
     }
 
+    private boolean processing;
+
+    public void toggleCollection(CommandSender sender, String name) {
+        withCollection(sender, name, collection -> {
+            boolean toggle = !collection.isEnabled();
+            if (processing) return;
+            processing = true;
+            collection.setEnabled(toggle);
+            plugin.getCollectionManager().saveCollection(collection).thenRun(() -> {
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    // Refresh visibility with the already-updated collection
+                    if (collection.isHideWhenNotAvailable()) {
+                        plugin.getTreasureVisibilityManager().refreshCollectionVisibility(collection);
+                    }
+                    processing = false;
+                    if(toggle)
+                        sender.sendMessage(plugin.getMessageManager().getMessage("command.toggle.enabled", "%name%", name));
+                    else
+                        sender.sendMessage(plugin.getMessageManager().getMessage("command.toggle.disabled", "%name%", name));
+                });
+            });
+        });
+    }
+
     public void deleteCollection(Player player, String name){
         withCollection(player, name, collection ->
-                plugin.getCollectionManager().deleteCollection(collection.getId()).thenRun(() -> {
-                    Bukkit.getScheduler().runTask(plugin, () -> {
-                        player.sendMessage(plugin.getMessageManager().getMessage("feedback.settings.delete.success", "%collection%", collection.getName()));
-                    });
-                })
+            new DeleteCollectionHandlingMenu(player, plugin, collection,true)
+                .open()
         );
     }
 
     public void renameCollection(CommandSender sender, String oldName, String newName) {
         plugin.getCollectionManager().renameCollection(oldName, newName).thenAccept(success -> {
-            if (success) {
-                sender.sendMessage(plugin.getMessageManager().getMessage("command.rename.success", "%old_name%", oldName, "%new_name%", newName));
-            } else {
-                sender.sendMessage(plugin.getMessageManager().getMessage("command.rename.failed"));
-            }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (success) {
+                    sender.sendMessage(plugin.getMessageManager().getMessage("command.rename.success", "%old_name%", oldName, "%new_name%", newName));
+                } else {
+                    sender.sendMessage(plugin.getMessageManager().getMessage("command.rename.failed"));
+                }
+            });
         });
     }
 
     public void createCollection(CommandSender sender, String name) {
         plugin.getCollectionManager().createCollection(name).thenAccept(success -> {
-            if (success) {
-                sender.sendMessage(plugin.getMessageManager().getMessage("command.create.success", "%name%", name));
-            } else {
-                sender.sendMessage(plugin.getMessageManager().getMessage("command.create.failed"));
-            }
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                if (success) {
+                    sender.sendMessage(plugin.getMessageManager().getMessage("command.create.success", "%name%", name));
+                } else {
+                    sender.sendMessage(plugin.getMessageManager().getMessage("command.create.failed"));
+                }
+            });
         });
     }
 
@@ -880,21 +1276,31 @@ public class AdvancedHuntCommand {
 
     public void resetAll(CommandSender sender) {
         plugin.getDataRepository().resetAllProgress().thenAccept(count -> {
-            plugin.getParticleManager().clearAllGlobalCache();
-            invalidateAllPlayerCaches();
-            sender.sendMessage(plugin.getMessageManager().getMessage("command.reset.all_success",
-                    "%count%", String.valueOf(count)));
+            Bukkit.getScheduler().runTask(plugin, () -> {
+                plugin.getParticleManager().clearAllGlobalCache();
+                invalidateAllPlayerCaches();
+                for (Player player : Bukkit.getOnlinePlayers()) {
+                    plugin.getTreasureVisibilityManager().restoreFoundTreasuresForPlayer(player);
+                }
+                sender.sendMessage(plugin.getMessageManager().getMessage("command.reset.all_success",
+                        "%count%", String.valueOf(count)));
+            });
         });
     }
 
     public void resetCollection(CommandSender sender, String collectionName) {
         withCollection(sender, collectionName, collection ->
                 plugin.getDataRepository().resetCollectionProgress(collection.getId()).thenAccept(count -> {
-                    plugin.getParticleManager().clearGlobalCache(collection.getId());
-                    invalidateAllPlayerCaches();
-                    sender.sendMessage(plugin.getMessageManager().getMessage("command.reset.collection_success",
-                            "%collection%", collection.getName(),
-                            "%count%", String.valueOf(count)));
+                    Bukkit.getScheduler().runTask(plugin, () -> {
+                        plugin.getParticleManager().clearGlobalCache(collection.getId());
+                        invalidateAllPlayerCaches();
+                        for (Player player : Bukkit.getOnlinePlayers()) {
+                            plugin.getTreasureVisibilityManager().restoreFoundTreasuresForPlayer(player, collection.getId());
+                        }
+                        sender.sendMessage(plugin.getMessageManager().getMessage("command.reset.collection_success",
+                                "%collection%", collection.getName(),
+                                "%count%", String.valueOf(count)));
+                    });
                 })
         );
     }
@@ -902,40 +1308,58 @@ public class AdvancedHuntCommand {
     public void resetPlayer(CommandSender sender, String playerName) {
         Optional<OfflinePlayer> offlinePlayerOpt = validateOfflinePlayer(sender, playerName);
         if (!offlinePlayerOpt.isPresent()) return;
-        OfflinePlayer offlinePlayer = offlinePlayerOpt.get();
+        UUID playerId = offlinePlayerOpt.get().getUniqueId();
 
-        plugin.getDataRepository().resetPlayerProgress(offlinePlayer.getUniqueId()).thenAccept(count -> {
-            plugin.getParticleManager().clearAllGlobalCache();
+        plugin.getDataRepository().resetPlayerProgress(playerId).thenAccept(count ->
+                Bukkit.getScheduler().runTask(plugin, () -> {
+                    plugin.getPlayerManager().invalidate(playerId);
 
-            plugin.getPlayerManager().invalidate(offlinePlayer.getUniqueId());
-            sender.sendMessage(plugin.getMessageManager().getMessage("command.reset.player_success",
-                    "%player%", playerName,
-                    "%count%", String.valueOf(count)));
-        });
-    }
-
-    public void resetPlayerCollection(CommandSender sender,
-                                      String playerName,
-                                      String collectionName) {
-        Optional<OfflinePlayer> offlinePlayerOpt = validateOfflinePlayer(sender, playerName);
-        if (!offlinePlayerOpt.isPresent()) return;
-        OfflinePlayer offlinePlayer = offlinePlayerOpt.get();
-
-        withCollection(sender, collectionName, collection ->
-                plugin.getDataRepository().resetPlayerCollectionProgress(
-                        offlinePlayer.getUniqueId(),
-                        collection.getId()
-                ).thenAccept(count -> {
-                    if (collection.isSinglePlayerFind()) {
-                        plugin.getParticleManager().clearGlobalCache(collection.getId());
+                    List<CompletableFuture<Void>> recomputes = new ArrayList<>();
+                    for (Collection collection : plugin.getCollectionManager().getAllCollections()) {
+                        if (collection.isSinglePlayerFind()) {
+                            recomputes.add(plugin.getParticleManager().refreshGlobalCache(collection.getId()));
+                        }
                     }
 
-                    plugin.getPlayerManager().invalidate(offlinePlayer.getUniqueId());
-                    sender.sendMessage(plugin.getMessageManager().getMessage("command.reset.player_collection_success",
+                    CompletableFuture.allOf(recomputes.toArray(new CompletableFuture[0]))
+                            .thenRun(() -> Bukkit.getScheduler().runTask(plugin, () -> {
+                                for (Collection collection : plugin.getCollectionManager().getAllCollections()) {
+                                    if (collection.isHideAfterFound()) {
+                                        plugin.getTreasureVisibilityManager().refreshHideAfterFound(collection);
+                                    }
+                                }
+                            }));
+
+                    sender.sendMessage(plugin.getMessageManager().getMessage("command.reset.player_success",
                             "%player%", playerName,
-                            "%collection%", collection.getName(),
                             "%count%", String.valueOf(count)));
                 })
+        );
+    }
+
+    public void resetPlayerCollection(CommandSender sender, String playerName, String collectionName) {
+        Optional<OfflinePlayer> offlinePlayerOpt = validateOfflinePlayer(sender, playerName);
+        if (!offlinePlayerOpt.isPresent()) return;
+        UUID playerId = offlinePlayerOpt.get().getUniqueId();
+
+        withCollection(sender, collectionName, collection ->
+                plugin.getDataRepository().resetPlayerCollectionProgress(playerId, collection.getId())
+                        .thenAccept(count -> Bukkit.getScheduler().runTask(plugin, () -> {
+                            plugin.getPlayerManager().invalidate(playerId);
+
+                            if (collection.isSinglePlayerFind()) {
+                                plugin.getParticleManager().refreshGlobalCache(collection.getId())
+                                        .thenRun(() -> Bukkit.getScheduler().runTask(plugin, () ->
+                                                plugin.getTreasureVisibilityManager().refreshHideAfterFound(collection)));
+                            } else {
+                                plugin.getTreasureVisibilityManager().refreshHideAfterFound(collection);
+                            }
+
+                            sender.sendMessage(plugin.getMessageManager().getMessage("command.reset.player_collection_success",
+                                    "%player%", playerName,
+                                    "%collection%", collection.getName(),
+                                    "%count%", String.valueOf(count)));
+                        }))
         );
     }
 
@@ -1036,6 +1460,40 @@ public class AdvancedHuntCommand {
         
         sendDebugChat(player, "&e[DEBUG] Hint delivered. Visual effects active if enabled in config.");
     }
+
+            private void debugInspectTreasure(Player player) {
+                if (player == null) return;
+
+                Block targetBlock = player.getTargetBlockExact(10);
+                if (targetBlock == null) {
+                    sendDebugChat(player, "&c[DEBUG] Look at a treasure block first.");
+                    return;
+                }
+
+                TreasureCore core = plugin.getTreasureManager().getTreasureCoreAt(targetBlock.getLocation());
+                if (core == null) {
+                    sendDebugChat(player, "&c[DEBUG] The looked-at block is not a stored treasure.");
+                    return;
+                }
+
+                Treasure treasure = plugin.getTreasureManager().getFullTreasure(core.getId());
+                Location location = targetBlock.getLocation();
+                World world = location.getWorld();
+
+                sendDebugChat(player, "&e[DEBUG] Inspecting treasure at &f"
+                        + (world != null ? world.getName() : "unknown")
+                        + " " + location.getBlockX()
+                        + " " + location.getBlockY()
+                        + " " + location.getBlockZ());
+                sendDebugField(player, "treasure_id", core.getId().toString());
+                sendDebugField(player, "block_data", treasure != null ? treasure.getNbtData() : null);
+                sendDebugField(player, "material", treasure != null ? treasure.getMaterial() : core.getMaterial());
+                sendDebugField(player, "block_state", treasure != null ? treasure.getBlockState() : core.getBlockState());
+
+                if (treasure == null) {
+                    sendDebugChat(player, "&e[DEBUG] Full treasure data could not be loaded; block_data may be unavailable.");
+                }
+            }
 
     private void debugPlaceCollectionRandom(Player player, String collectionName, String amountRaw) {
         int amount;
@@ -1167,38 +1625,7 @@ public class AdvancedHuntCommand {
                     if (plugin.getTreasureManager().getTreasureCoreAt(loc) != null) continue;
 
                     PaletteEntry chosen = palette.get(random.nextInt(palette.size()));
-                    block.setType(chosen.type(), false);
-
-                    if (chosen.type() == XMaterial.PLAYER_HEAD.get() && chosen.ownerProfile() != null) {
-                        BlockState state = block.getState();
-                        if (state instanceof Skull) {
-                            Skull skullState = (Skull) state;
-                            try {
-                                skullState.setOwnerProfile(chosen.ownerProfile());
-                            } catch (Throwable ignored) {
-                            }
-                            skullState.update(true, false);
-                        }
-                    }
-
-                    {
-                        BlockState state = block.getState();
-                        if (state instanceof TileState) {
-                            TileState tileState = (TileState) state;
-                            tileState.getPersistentDataContainer().set(debugPlacedKey, PersistentDataType.BYTE, (byte) 1);
-                            tileState.update(true, false);
-                        }
-                    }
-
-                    Treasure treasure = new Treasure(
-                            plugin.getTreasureManager().generateUniqueTreasureId(),
-                            collection.getId(),
-                            loc,
-                            sharedRewards,
-                            chosen.nbtData(),
-                            chosen.materialName(),
-                            chosen.blockState()
-                    );
+                    Treasure treasure = createDebugPlacedTreasure(collection, block, sharedRewards, chosen, debugPlacedKey);
                     pendingSaveBatch.add(treasure);
 
                     if (pendingSaveBatch.size() >= saveBatchSize && inFlightBatches.get() < maxInFlightBatches) {
@@ -1345,38 +1772,7 @@ public class AdvancedHuntCommand {
 
                     if (MaterialUtils.isAir(block.getType()) && plugin.getTreasureManager().getTreasureCoreAt(block.getLocation()) == null) {
                         PaletteEntry chosen = palette.get(random.nextInt(palette.size()));
-                        block.setType(chosen.type(), false);
-
-                        if (chosen.type() == XMaterial.PLAYER_HEAD.get() && chosen.ownerProfile() != null) {
-                            BlockState state = block.getState();
-                            if (state instanceof Skull) {
-                                Skull skullState = (Skull) state;
-                                try {
-                                    skullState.setOwnerProfile(chosen.ownerProfile());
-                                } catch (Throwable ignored) {
-                                }
-                                skullState.update(true, false);
-                            }
-                        }
-
-                        {
-                            BlockState state = block.getState();
-                            if (state instanceof TileState) {
-                                TileState tileState = (TileState) state;
-                                tileState.getPersistentDataContainer().set(debugPlacedKey, PersistentDataType.BYTE, (byte) 1);
-                                tileState.update(true, false);
-                            }
-                        }
-
-                        Treasure treasure = new Treasure(
-                                plugin.getTreasureManager().generateUniqueTreasureId(),
-                                collection.getId(),
-                                block.getLocation(),
-                                sharedRewards,
-                                chosen.nbtData(),
-                                chosen.materialName(),
-                                chosen.blockState()
-                        );
+                        Treasure treasure = createDebugPlacedTreasure(collection, block, sharedRewards, chosen, debugPlacedKey);
                         pendingSaveBatch.add(treasure);
 
                         if (pendingSaveBatch.size() >= saveBatchSize && inFlightBatches.get() < maxInFlightBatches) {
@@ -1423,6 +1819,21 @@ public class AdvancedHuntCommand {
         player.sendMessage(ChatColor.translateAlternateColorCodes('&', prefix + message));
     }
 
+    private void sendDebugField(Player player, String field, String value) {
+        String prefix = plugin.getMessageManager().getMessage("prefix", false);
+        player.sendMessage(prefix + ChatColor.YELLOW + "[DEBUG] " + ChatColor.GRAY + field + ": " + ChatColor.WHITE + formatDebugValue(value));
+    }
+
+    private String formatDebugValue(String value) {
+        if (value == null) {
+            return "<null>";
+        }
+        if (value.isEmpty()) {
+            return "<empty>";
+        }
+        return value.replace("\r", "\\r").replace("\n", "\\n");
+    }
+
     private List<PaletteEntry> getHotbarPaletteEntries(Player player) {
         List<PaletteEntry> entries = new ArrayList<>();
         ItemStack[] contents = player.getInventory().getContents();
@@ -1450,28 +1861,104 @@ public class AdvancedHuntCommand {
                 }
             }
 
-            String blockState;
-            try {
-                blockState = type.createBlockData().getAsString();
-            } catch (Throwable ignored) {
-                // Fallback: if something goes wrong, keep old behavior by computing later.
-                blockState = "";
-            }
+            entries.add(new PaletteEntry(type, ownerProfile, extractPaletteBlockEntityNbt(item)));
+        }
+        return entries;
+    }
 
-            String nbtData = DEBUG_PLACED_MARKER;
-            if (type == XMaterial.PLAYER_HEAD.get()) {
+    private Treasure createDebugPlacedTreasure(Collection collection, Block block, List<Reward> rewards, PaletteEntry chosen, NamespacedKey debugPlacedKey) {
+        applyDebugPaletteEntry(block, chosen, debugPlacedKey);
+        return new Treasure(
+                plugin.getTreasureManager().generateUniqueTreasureId(),
+                collection.getId(),
+                block.getLocation(),
+                rewards,
+                captureBlockNbt(block),
+                block.getType().name(),
+                BlockUtils.getBlockStateString(block)
+        );
+    }
+
+    private void applyDebugPaletteEntry(Block block, PaletteEntry chosen, NamespacedKey debugPlacedKey) {
+        block.setType(chosen.type(), false);
+
+        BlockState state = block.getState();
+        if (state instanceof Skull && chosen.ownerProfile() != null) {
+            Skull skullState = (Skull) state;
+            try {
+                skullState.setOwnerProfile(chosen.ownerProfile());
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (state instanceof TileState) {
+            if (chosen.blockEntityNbt() != null && !chosen.blockEntityNbt().isEmpty()) {
                 try {
-                    String headNbt = NBT.get(item, ReadableNBT::toString);
-                    if (headNbt != null && !headNbt.isEmpty()) {
-                        nbtData = DEBUG_PLACED_MARKER + "\n" + headNbt;
-                    }
+                    NBT.modify(state, nbt -> {
+                        try {
+                            nbt.mergeCompound(NBT.parseNBT(chosen.blockEntityNbt()));
+                        } catch (Throwable ignored) {
+                        }
+                    });
                 } catch (Throwable ignored) {
                 }
             }
 
-            entries.add(new PaletteEntry(type, ownerProfile, type.name(), blockState, nbtData));
+            TileState tileState = (TileState) state;
+            tileState.getPersistentDataContainer().set(debugPlacedKey, PersistentDataType.BYTE, (byte) 1);
         }
-        return entries;
+
+        try {
+            state.update(true, false);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private String extractPaletteBlockEntityNbt(ItemStack item) {
+        if (item == null) {
+            return null;
+        }
+
+        ItemMeta meta = item.getItemMeta();
+        if (meta instanceof BlockStateMeta) {
+            try {
+                String blockStateNbt = NBT.get(((BlockStateMeta) meta).getBlockState(), ReadableNBT::toString);
+                if (blockStateNbt != null && !blockStateNbt.isEmpty()) {
+                    return blockStateNbt;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        try {
+            return NBT.get(item, nbt -> {
+                if (!nbt.hasTag("BlockEntityTag")) {
+                    return null;
+                }
+
+                ReadableNBT blockEntityTag = nbt.getCompound("BlockEntityTag");
+                if (blockEntityTag == null) {
+                    return null;
+                }
+
+                String blockEntityNbt = blockEntityTag.toString();
+                return blockEntityNbt != null && !blockEntityNbt.isEmpty() ? blockEntityNbt : null;
+            });
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private String captureBlockNbt(Block block) {
+        if (block == null) {
+            return null;
+        }
+
+        try {
+            return NBT.get(block.getState(), ReadableNBT::toString);
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     private void debugRemoveCollectionPlaced(Player player, String collectionName) {

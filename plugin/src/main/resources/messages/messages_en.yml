@@ -1,4 +1,4 @@
-config-version: 2
+config-version: 2.2
 
 common:
   treasure: "Treasure"
@@ -152,6 +152,7 @@ command:
       collection_delete: "Deletes a collection"
       collection_rename: "Renames a collection"
       collection_info: "Display detailed collection information"
+      collection_toggle: "Enables or disabled a collection"
       rewards: "View rewards for the treasure you're looking at"
       placeitems: "Opens the place items menu"
       place: "Toggle place mode (exits if active)"
@@ -168,6 +169,7 @@ command:
       debug_placecollection_plane: "Debug: Place treasures in a plane grid"
       debug_removecollectionplaced: "Debug: Remove all placed treasures in a collection"
       debug_minigame: "Debug: Test minigame system"
+      debug_inspect: "Debug: Inspect the stored data of the treasure you're looking at"
     minecraft:
       help: "&6AdvancedHunt &8- &7Help"
       command: "Command"
@@ -197,7 +199,7 @@ command:
   bypass:
     enabled: "%prefix%&aTreasure bypass enabled."
     disabled: "%prefix%&cTreasure bypass disabled."
-    usage: "%prefix%&eUsage: /ah bypass <on|off>"
+    usage: "%prefix%&eUsage: /ah bypass [on|off]"
   list:
     header: "&6Available Collections:"
     format: "&7- &e%collection%"
@@ -219,6 +221,9 @@ command:
   rename:
     success: "%prefix%&aSuccessfully renamed collection &e%old_name% &ato &e%new_name%"
     failed: "%prefix%&cFailed to rename collection. Check if old exists and new name is unique."
+  toggle:
+    enabled: "%prefix%&aSuccessfully &2enabled &acollection &e%name%"
+    disabled: "%prefix%&aSuccessfully &cdisabled &acollection &e%name%"
   create:
     success: "%prefix%&aSuccessfully created collection &e%name%"
     failed: "%prefix%&cFailed to create collection. A collection with that name might already exist."
@@ -398,6 +403,44 @@ gui:
     title: "&8Treasure Rewards"
     collection_title: "&8Completion Rewards"
     preset_title: "&8Reward Preset"
+    treasure_info:
+      name: "&eTreasure Information"
+      lore:
+        - "&8▸ &7This treasure has unique data."
+        - "&8▸ &7Use its UUID in PlaceholderAPI."
+        - ""
+        - "&8┌ &7UUID"
+        - "&8└ &b%uuid%"
+        - ""
+        - "&e▶ Click for full details."
+      info:
+        lines:
+          - ""
+          - "&6&l━━━━━━ Treasure Info ━━━━━━"
+          - ""
+          - "&8▸ &7UUID"
+          - "&f  %uuid%"
+          - ""
+          - "&8▸ &7Rewards: &e%count%"
+          - "&8▸ &7Material: &e%block%"
+          - "&8▸ &7BlockState: &e%blockStateLine%"
+          - "&8▸ &7Location: &e%location%"
+          - ""
+          - "&8▸ &7NBT-Data"
+          - "&f  %nbtData%"
+          - ""
+          - "&8▸ &7PlaceholderAPI: &e%advancedhunt_has_found_<treasure_id>%"
+          - ""
+          - "&8▸ &6&l[COPY ALL DATA]"
+        uuid: "%uuid%"
+        nbt: "%nbtData%"
+        block_states: "&8(%block_states%)"
+        block_states_line: "%block_states%"
+        location: "%x%, %y%, %z% &8: &7%world%"
+        click_to_copy_uuid: "&eClick to copy UUID"
+        click_to_copy_nbt: "&eClick to copy NBT"
+        click_to_copy_blockstate: "&eClick to copy BlockState"
+        click_to_copy_all: "&eClick to copy all data"
     open_reward_option_menu:
       title: "&8Reward Options"
       name: "&6+ Add Reward"
@@ -496,29 +539,58 @@ gui:
       lore:
         - "&7Click to add an item"
         - "&7as a reward for this treasure."
+        - ""
+        - "&7Available placeholders:"
+        - "&f  %player% &8- &7Player's name"
+        - "&f  %found_treasures% &8- &7Found treasures"
+        - "&f  %max_treasures% &8- &7Total treasures"
+        - "&f  %remaining_treasures% &8- &7Remaining treasures"
+        - "&f  %chance% &8- &7Reward chance"
+        - "&f  %item% &8- &7Item name"
+        - "&f  \\n &8- &7New line" # displays \n in menus
+        - "&f  & &8- &7Color codes and hex colors"
     add_command:
       name: "&a+ Add Command Reward"
       lore:
         - "&7Click to add a command"
         - "&7as a reward for this treasure."
         - ""
-        - "&7Use &f%player% &7for the player's name."
+        - "&7Available placeholders:"
+        - "&f  %player% &8- &7Player's name"
+        - "&f  %found_treasures% &8- &7Found treasures"
+        - "&f  %max_treasures% &8- &7Total treasures"
+        - "&f  %remaining_treasures% &8- &7Remaining treasures"
+        - "&f  %chance% &8- &7Reward chance"
+        - "&f  \\n &8- &7New line" # displays \n in menus
+        - "&f  & &8- &7Color codes and hex colors"
     add_chat_message:
       name: "&a+ Add Chat Message Reward"
       lore:
         - "&7Click to add a chat message"
         - "&7as a reward for this treasure."
         - ""
-        - "&7Use &f%player% &7for the player's name."
-        - "&7Use &f& &7for color codes and hex colors."
+        - "&7Available placeholders:"
+        - "&f  %player% &8- &7Player's name"
+        - "&f  %found_treasures% &8- &7Found treasures"
+        - "&f  %max_treasures% &8- &7Total treasures"
+        - "&f  %remaining_treasures% &8- &7Remaining treasures"
+        - "&f  %chance% &8- &7Reward chance"
+        - "&f  %item% &8- &7Item name &c(Item rewards only)"
+        - "&f  & &8- &7Color codes and hex colors"
     add_broadcast_message:
       name: "&a+ Add Broadcast Message Reward"
       lore:
         - "&7Click to add a broadcast message"
         - "&7that all players will see."
         - ""
-        - "&7Use &f%player% &7for the player's name."
-        - "&7Use &f& &7for color codes and hex colors."
+        - "&7Available placeholders:"
+        - "&f  %player% &8- &7Player's name"
+        - "&f  %found_treasures% &8- &7Found treasures"
+        - "&f  %max_treasures% &8- &7Total treasures"
+        - "&f  %remaining_treasures% &8- &7Remaining treasures"
+        - "&f  %chance% &8- &7Reward chance"
+        - "&f  \\n &8- &7New line" # displays \n in menus
+        - "&f  & &8- &7Color codes and hex colors"
     # Chat prompts
     editor:
       title: "&8Reward #%number%"
@@ -623,6 +695,11 @@ gui:
             - "&7return to rewards menu."
   collection_content:
     title: "&8Collection Content"
+    no_treasures:
+      name: "&7No Treasures"
+      lore:
+        - "&7This collection has no"
+        - "&7treasures configured yet."
     treasure_item:
       name: "&6Treasure #%number%"
       lore:
@@ -649,6 +726,43 @@ gui:
       title: "&8Memory Game"
       button:
         name: "&fButton %number%"
+    spot:
+      title: "&bSpot the Items"
+      item:
+        name: "&e&l★ Remember me!"
+        found: "&a&l✔ Found!"
+    oddoneout:
+      title: "&dOdd One Out"
+      odd:
+        name: "&c&l? I am different!"
+      timer: "&e%seconds%s"
+    order:
+      title: "&5Sequence"
+      sequence:
+        name: "&ePosition %pos%"
+      empty:
+        name: "&8[ Empty ]"
+      palette:
+        name: "&a&l➤ Select me"
+      placed:
+        name: "&f&l✔ Placed (#%pos%)"
+    sliderpuzzle:
+      title: "&9Slider Puzzle"
+      tile:
+        name: "&fTile %number%"
+      empty:
+        name: "&8[ Empty ]"
+    higherlower:
+      title: "&6Higher or Lower?"
+      number:
+        active: "&a%n% &7— Click to guess"
+        eliminated: "&c%n% &7— Eliminated"
+      guesses:
+        remaining: "&e%left% guesses remaining"
+      feedback:
+        neutral: "&7Guess a number!"
+        higher: "&a&l▲ Higher!"
+        lower: "&c&l▼ Lower!"
   treasure_action:
     title: "&8Treasure Actions"
     teleport:
@@ -727,7 +841,7 @@ gui:
         - ""
         - "&8Leaderboard updates automatically"
   progress:
-    title: "&8Progress: %collection% &7[&e%progress%&7/&e%total% &7- &e%percentage%&7%]"
+    title: "&8Progress: %collection%"
     loading: "&7Loading your progress..."
     no_treasures:
       name: "&7No Treasures"
@@ -898,7 +1012,10 @@ gui:
         - ""
         - "&7When enabled, treasures that"
         - "&7you've already found will be"
-        - "&7hidden Client-Side."
+        - "&7hidden client-side."
+        - ""
+        - "&7Current replacement block: &f%block%"
+        - "&8Configurable in config.yml!"
         - ""
         - "&8&m                    "
         - "&7This helps you focus on"
@@ -1780,8 +1897,28 @@ minigame:
     watch: "%prefix%&eWatch the sequence carefully!"
     repeat: "%prefix%&aNow repeat the sequence!"
     wrong: "%prefix%&cWrong sequence! Game over."
+  spot:
+    memorise: "%prefix%&eMemorize the positions of the items!"
+    find: "%prefix%&aFind all hidden items!"
+    wrong: "%prefix%&cWrong slot! That was not a hidden item."
+  oddoneout:
+    find: "%prefix%&eRound &f%round%&e/&f%max% &8— &aFind the odd item!"
+    timeout: "%prefix%&cToo slow! Time ran out."
+    wrong: "%prefix%&cWrong! That was not the odd item."
+  order:
+    memorise: "%prefix%&eRound &f%round%&e/&f%max% &8— &eMemorize the sequence!"
+    recreate: "%prefix%&aRecreate the sequence using the palette below!"
+    wrong: "%prefix%&cWrong! That was not the correct item."
+  sliderpuzzle:
+    start: "%prefix%&eSlide the tiles into the correct order (1-8)!"
+  higherlower:
+    start: "%prefix%&eI am thinking of a number from &f1&e to &f%max%&e. You have &f%guesses% &eguesses!"
+    correct: "%prefix%&a&lCorrect! &7The number was &f%n%&7."
+    higher: "%prefix%&a▲ Higher! &7&f%left% &7guess(es) remaining."
+    lower: "%prefix%&c▼ Lower! &7&f%left% &7guess(es) remaining."
+    lose: "%prefix%&c&lGame over! &7The number was &f%n%&7."
   error:
-    invalid_type: "%prefix%&cInvalid minigame type. Available: REACTION, MEMORY"
+    invalid_type: "%prefix%&cInvalid minigame type. Available: REACTION, MEMORY, SPOT, ADDONEOUT, ORDER, SLIDERPUZZLE, HIGHERLOWER"
 
 proximity:
   near_treasure: "&eYou are near a treasure!"

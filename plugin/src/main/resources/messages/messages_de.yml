@@ -1,4 +1,4 @@
-config-version: 2
+config-version: 2.2
 
 common:
   treasure: "Treasure"
@@ -152,6 +152,7 @@ command:
       collection_delete: "Löscht eine Sammlung"
       collection_rename: "Benennt eine Sammlung um"
       collection_info: "Zeigt detaillierte Informationen über eine Sammlung"
+      collection_toggle: "Aktiviert oder Deaktiviert eine Sammlung"
       rewards: "Zeigt dir die Belohnungen einer Treasure, die du Anschaust"
       placeitems: "Öffnet das Place-Item Menu"
       place: "Toggelt den Place-Mode (wird beendet wenn aktiv)"
@@ -168,6 +169,7 @@ command:
       debug_placecollection_plane: "Debug: Platziert Treasures in einem Quadrat"
       debug_removecollectionplaced: "Debug: Entfernt alle platzierten Treasures in einer Sammlung"
       debug_minigame: "Debug: Testet das Minigame-System"
+      debug_inspect: "Debug: Zeigt die gespeicherten Blockdaten der angeschauten Treasure"
     minecraft:
       help: "&6AdvancedHunt &8- &7Hilfe"
       command: "Befehl"
@@ -197,7 +199,7 @@ command:
   bypass:
     enabled: "%prefix%&aTreasure-Bypass aktiviert."
     disabled: "%prefix%&cTreasure-Bypass deaktiviert."
-    usage: "%prefix%&eNutzung: /ah bypass <on|off>"
+    usage: "%prefix%&eNutzung: /ah bypass [on|off]"
   list:
     header: "&6Verfügbare Sammlungen:"
     format: "&7- &e%collection%"
@@ -219,6 +221,9 @@ command:
   rename:
     success: "%prefix%&aDie Sammlung wurde erfolgreich von &e%old_name% &azu &e%new_name%&a umbenannt."
     failed: "%prefix%&cFehler beim Umbenennen der Sammlung. Prüfe ob der alte Name vorhanden ist, und der neue noch nicht Existiert."
+  toggle:
+    enabled: "%prefix%&aDie Sammlung &e%name% &awurde erfolgreich &2aktiviert"
+    disabled: "%prefix%&aDie Sammlung &e%name% &awurde erfolgreich &cdeaktiviert"
   create:
     success: "%prefix%&aDie Sammlung &e%name%&a wurde erfolgreich erstellt."
     failed: "%prefix%&cFehler beim Erstellen der Sammlung. Eine Sammlung mit dem Name existiert vielleicht schon."
@@ -398,6 +403,44 @@ gui:
     title: "&8Treasure Belohnungen"
     collection_title: "&8Abschließung-Belohnungen"
     preset_title: "&8Belohnung-Vorlagen"
+    treasure_info:
+      name: "&eTreasure Informationen"
+      lore:
+        - "&8▸ &7Diese Treasure hat viele Daten."
+        - "&8▸ &7Nutze die UUID in der PlaceholderAPI."
+        - ""
+        - "&8┌ &7UUID"
+        - "&8└ &b%uuid%"
+        - ""
+        - "&e▶ Klicke für mehr Details."
+      info:
+        lines:
+          - ""
+          - "&6&l━━━━━━ Treasure Info ━━━━━━"
+          - ""
+          - "&8▸ &7UUID"
+          - "&f  %uuid%"
+          - ""
+          - "&8▸ &7Belohnungen: &e%count%"
+          - "&8▸ &7Material: &e%block%"
+          - "&8▸ &7BlockState: &e%blockStateLine%"
+          - "&8▸ &7Ort: &e%location%"
+          - ""
+          - "&8▸ &7NBT-Daten"
+          - "&f  %nbtData%"
+          - ""
+          - "&8▸ &7PlaceholderAPI: &e%advancedhunt_has_found_<treasure_id>%"
+          - ""
+          - "&8▸ &6&l[Alle Daten Kopieren]"
+        uuid: "%uuid%"
+        nbt: "%nbtData%"
+        block_states: "&8(%block_states%)"
+        block_states_line: "%block_states%"
+        location: "%x%, %y%, %z% &8: &7%world%"
+        click_to_copy_uuid: "&eClick to copy UUID"
+        click_to_copy_nbt: "&eClick to copy NBT"
+        click_to_copy_blockstate: "&eClick to copy BlockState"
+        click_to_copy_all: "&eClick to copy all data"
     open_reward_option_menu:
       title: "&8Belohnungsoptionen"
       name: "&6+ Belohnung hinzufügen"
@@ -496,29 +539,58 @@ gui:
       lore:
         - "&7Klicke um ein Item"
         - "&7als Belohnung für diese Treasure festzulegen."
+        - ""
+        - "&7Verfügbare Placeholder:"
+        - "&f  %player% &8- &7Spielername"
+        - "&f  %found_treasures% &8- &7Gefundene Treasures"
+        - "&f  %max_treasures% &8- &7Gesamte Treasures"
+        - "&f  %remaining_treasures% &8- &7Übrige Treasures"
+        - "&f  %chance% &8- &7Belohnungschance"
+        - "&f  %item% &8- &7Itemname"
+        - "&f  \\n &8- &7Neue Zeile" # displays \n in menus
+        - "&f  & &8- &7Color-Codes und Hex-Colors"
     add_command:
       name: "&a+ Befehl-Belohnung hinzufügen"
       lore:
         - "&7Klicke um einen Befehl"
         - "&7als Belohnung für diese Treasure festzulegen."
         - ""
-        - "&7Nutze &f%player% &7für den Spielername."
+        - "&7Verfügbare Placeholder:"
+        - "&f  %player% &8- &7Spielername"
+        - "&f  %found_treasures% &8- &7Gefundene Treasures"
+        - "&f  %max_treasures% &8- &7Gesamte Treasures"
+        - "&f  %remaining_treasures% &8- &7Übrige Treasures"
+        - "&f  %chance% &8- &7Belohnungschance"
+        - "&f  \\n &8- &7Neue Zeile" # displays \n in menus
+        - "&f  & &8- &7Color-Codes und Hex-Colors"
     add_chat_message:
       name: "&a+ Nachricht-Belohnung hinzufügen"
       lore:
         - "&7Klicke um eine Nachricht"
         - "&7als Belohnung für diese Treasure festzulegen."
         - ""
-        - "&7Nutze &f%player% &7für den Spielername."
-        - "&7Nutze &f& &7für Color-Codes und Hex-Colors."
+        - "&7Verfügbare Placeholder:"
+        - "&f  %player% &8- &7Spielername"
+        - "&f  %found_treasures% &8- &7Gefundene Treasures"
+        - "&f  %max_treasures% &8- &7Gesamte Treasures"
+        - "&f  %remaining_treasures% &8- &7Übrige Treasures"
+        - "&f  %chance% &8- &7Belohnungschance"
+        - "&f  \\n &8- &7Neue Zeile" # displays \n in menus
+        - "&f  & &8- &7Color-Codes und Hex-Colors"
     add_broadcast_message:
       name: "&a+ Broadcast-Belohnung hinzufügen"
       lore:
         - "&7Klicke um einen Broadcast hinzuzufügen,"
         - "&7den alle Spieler sehen werden."
         - ""
-        - "&7Nutze &f%player% &7für den Spielername."
-        - "&7Nutze &f& &7für Color-Codes und Hex-Colors."
+        - "&7Verfügbare Placeholder:"
+        - "&f  %player% &8- &7Spielername"
+        - "&f  %found_treasures% &8- &7Gefundene Treasures"
+        - "&f  %max_treasures% &8- &7Gesamte Treasures"
+        - "&f  %remaining_treasures% &8- &7Übrige Treasures"
+        - "&f  %chance% &8- &7Belohnungschance"
+        - "&f  \\n &8- &7Neue Zeile" # displays \n in menus
+        - "&f  & &8- &7Color-Codes und Hex-Colors"
     # Chat prompts
     editor:
       title: "&8Belohnung #%number%"
@@ -623,6 +695,11 @@ gui:
             - "&7kehre in das Belohnungsmenu zurück."
   collection_content:
     title: "&8Sammlung Inhalt"
+    no_treasures:
+      name: "&7Keine Treasures"
+      lore:
+        - "&7Diese Sammlung besitzt"
+        - "&7noch keine Treasures."
     treasure_item:
       name: "&6Treasure #%number%"
       lore:
@@ -649,6 +726,43 @@ gui:
       title: "&8Erinnerungsspiel"
       button:
         name: "&fKnopf %number%"
+    spot:
+      title: "&bFinde die Items"
+      item:
+        name: "&e&l★ Erinnere dich an mich!"
+        found: "&a&l✔ Gefunden!"
+    oddoneout:
+      title: "&dFalsche Items raus"
+      odd:
+        name: "&c&l? Ich bin anders!"
+      timer: "&e%seconds%s"
+    order:
+      title: "&5Abfolge"
+      sequence:
+        name: "&ePosition %pos%"
+      empty:
+        name: "&8[ Leer ]"
+      palette:
+        name: "&a&l➤ Wähle mich"
+      placed:
+        name: "&f&l✔ Platziert (#%pos%)"
+    sliderpuzzle:
+      title: "&9Schiebepuzzle"
+      tile:
+        name: "&fKachel %number%"
+      empty:
+        name: "&8[ Leer ]"
+    higherlower:
+      title: "&6Höher oder Niedriger?"
+      number:
+        active: "&a%n% &7— Klicke zum Raten"
+        eliminated: "&c%n% &7— Ausgeschieden"
+      guesses:
+        remaining: "&e%left% Versuche übrig."
+      feedback:
+        neutral: "&7Rate eine Zahl!"
+        higher: "&a&l▲ Höher!"
+        lower: "&c&l▼ Niedriger!"
   treasure_action:
     title: "&8Treasure Aktionen"
     teleport:
@@ -727,7 +841,7 @@ gui:
         - ""
         - "&8Das Leaderboard aktualisiert von selber"
   progress:
-    title: "&8Fortschritt: %collection% &7[&e%progress%&7/&e%total% &7- &e%percentage%&7%]"
+    title: "&8Fortschritt: %collection%"
     loading: "&7Dein Fortschritt wird geladen..."
     no_treasures:
       name: "&7Keine Treasures"
@@ -899,6 +1013,9 @@ gui:
         - "&7Wenn aktiviert, Treasures die"
         - "&7bereits gefunden wurden"
         - "&7werden Client-Side versteckt."
+        - ""
+        - "&7Aktueller Ersetzungsblock: &f%block%"
+        - "&8Einstellbar in der config.yml!"
         - ""
         - "&8&m                    "
         - "&7Dies Hilft sich darauf zu Fokussieren,"
@@ -1778,8 +1895,28 @@ minigame:
     watch: "%prefix%&eBeobachte die Sequenz aufmerksam!"
     repeat: "%prefix%&aJetzt wiederhole die Sequenz!"
     wrong: "%prefix%&cFalsche Sequenz! Spiel vorbei."
+  spot:
+    memorise: "%prefix%&eMerke dir die Position der Items!"
+    find: "%prefix%&aFinde alle versteckten Items!"
+    wrong: "%prefix%&cFalscher Slot! Dies war nicht das versteckte Item."
+  oddoneout:
+    find: "%prefix%&eRunde &f%round%&e/&f%max% &8— &aFinde das Item, welches nicht passt!"
+    timeout: "%prefix%&cZu langsam! Die Zeit ist ausgelaufen."
+    wrong: "%prefix%&cFalsch! Das war nicht das passende Items."
+  order:
+    memorise: "%prefix%&eRunde &f%round%&e/&f%max% &8— &eMerke dir die Abfolge!"
+    recreate: "%prefix%&aStellen Sie die Abfolge mithilfe der untenstehenden Items nach!"
+    wrong: "%prefix%&cFalsch! Das war nicht das korrekte Item."
+  sliderpuzzle:
+    start: "%prefix%&eSchiebe die Kacheln in die richtige Reihenfolge (1–8)!"
+  higherlower:
+    start: "%prefix%&eIch denke an eine Zahl zwischen &f1&e und &f%max%&e. Du hast &f%guesses% &eVersuche!"
+    correct: "%prefix%&a&lRichtig! &7Die Zahl war &f%n%&7."
+    higher: "%prefix%&a▲ Höher! &7&f%left% &7Versuch(e) übrig."
+    lower: "%prefix%&c▼ Niedriger! &7&f%left% &7Versuch(e) übrig."
+    lose: "%prefix%&c&lSpiel vorbei! &7Die Zahl war &f%n%&7."
   error:
-    invalid_type: "%prefix%&cUngültiger Minigame-Typ. Verfügbar: REACTION, MEMORY"
+    invalid_type: "%prefix%&cUngültiger Minigame-Typ. Verfügbar: REACTION, MEMORY, SPOT, ADDONEOUT, ORDER, SLIDERPUZZLE, HIGHERLOWER"
 
 proximity:
   near_treasure: "&eDu bist in der Nähe einer Treasure!"

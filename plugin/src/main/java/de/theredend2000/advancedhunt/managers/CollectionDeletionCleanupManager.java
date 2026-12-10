@@ -3,6 +3,8 @@ package de.theredend2000.advancedhunt.managers;
 import com.github.benmanes.caffeine.cache.Cache;
 import com.github.benmanes.caffeine.cache.Caffeine;
 import de.theredend2000.advancedhunt.Main;
+import de.theredend2000.advancedhunt.platform.PlatformAccess;
+import de.theredend2000.advancedhunt.util.HeadHelper;
 import de.theredend2000.advancedhunt.util.ItemsAdderAdapter;
 import de.theredend2000.advancedhunt.util.MaterialUtils;
 import de.tr7zw.nbtapi.NBT;
@@ -12,6 +14,7 @@ import org.bukkit.Location;
 import org.bukkit.Material;
 import org.bukkit.World;
 import org.bukkit.block.Block;
+import org.bukkit.block.BlockState;
 import org.bukkit.block.data.BlockData;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.HandlerList;
@@ -41,6 +44,8 @@ public class CollectionDeletionCleanupManager implements Listener {
 
     private final AtomicInteger queuedEdits = new AtomicInteger(0);
 
+    private volatile boolean blockDataSupported = true;
+
     // Avoid unbounded growth for chunks that never load.
     private final Cache<ChunkKey, Boolean> chunkTouched = Caffeine.newBuilder()
         .expireAfterWrite(30, TimeUnit.MINUTES)
@@ -54,6 +59,9 @@ public class CollectionDeletionCleanupManager implements Listener {
     }
 
     public void start() {
+        blockDataSupported = PlatformAccess.supportsBlockDataApi();
+        if (!blockDataSupported) return;
+
         Bukkit.getPluginManager().registerEvents(this, plugin);
 
         // Periodically drop entries for chunks that haven't loaded in a while.
@@ -91,7 +99,7 @@ public class CollectionDeletionCleanupManager implements Listener {
      * and applied when the chunk loads.
      */
     public void scheduleEdits(List<TreasureWorldEdit> edits) {
-        if (edits == null || edits.isEmpty()) {
+        if (!blockDataSupported || edits == null || edits.isEmpty()) {
             return;
         }
 
@@ -230,7 +238,13 @@ public class CollectionDeletionCleanupManager implements Listener {
 
         if (isItemsAdder(edit)) {
             if (isItemsAdderFurniture(edit)) {
-                ItemsAdderAdapter.removeCustomFurniture(loc);
+                String furnitureId = edit.getBlockState();
+                boolean furniturePresent = ItemsAdderAdapter.hasCustomFurnitureAt(furnitureId, loc);
+                boolean removed = ItemsAdderAdapter.removeCustomFurniture(furnitureId, loc);
+                if (furniturePresent && !removed) {
+                    plugin.getLogger().warning("[CollectionDeletionCleanup] Failed to remove ItemsAdder furniture '"
+                            + furnitureId + "' at " + loc);
+                }
             } else {
                 if (!ItemsAdderAdapter.removeCustomBlock(loc)) {
                     world.getBlockAt(loc).setType(Material.AIR, false);
@@ -255,7 +269,10 @@ public class CollectionDeletionCleanupManager implements Listener {
 
         if (isItemsAdder(edit)) {
             if (isItemsAdderFurniture(edit)) {
-                ItemsAdderAdapter.spawnCustomFurniture(edit.getBlockState(), loc);
+                if (!ItemsAdderAdapter.spawnCustomFurniture(edit.getBlockState(), loc)) {
+                    plugin.getLogger().warning("[CollectionDeletionCleanup] Failed to restore ItemsAdder furniture '"
+                            + edit.getBlockState() + "' at " + loc);
+                }
             } else {
                 ItemsAdderAdapter.placeCustomBlock(edit.getBlockState(), loc);
             }
@@ -289,14 +306,19 @@ public class CollectionDeletionCleanupManager implements Listener {
         if (nbtData == null || nbtData.isEmpty()) return;
 
         try {
-            NBT.modify(block.getState(), nbt -> {
+            BlockState state = block.getState();
+            if (HeadHelper.applySkullProfile(state, nbtData)) {
+                state.update(true, false);
+                return;
+            }
+            NBT.modify(state, nbt -> {
                 try {
                     ReadWriteNBT data = NBT.parseNBT(nbtData);
                     nbt.mergeCompound(data);
                 } catch (Throwable ignored) {
                 }
             });
-            block.getState().update(true, false);
+            state.update(true, false);
         } catch (Throwable ignored) {
         }
     }

@@ -6,16 +6,14 @@ import com.zaxxer.hikari.HikariConfig;
 import com.zaxxer.hikari.HikariDataSource;
 import de.theredend2000.advancedhunt.model.*;
 import de.theredend2000.advancedhunt.model.Collection;
+import de.theredend2000.advancedhunt.util.VersionComparator;
 import org.bukkit.Bukkit;
 import org.bukkit.Location;
 import org.bukkit.plugin.java.JavaPlugin;
 
 import java.io.File;
 import java.lang.reflect.Type;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
-import java.sql.SQLException;
+import java.sql.*;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
@@ -25,7 +23,41 @@ import java.util.logging.Level;
 public class SqlRepository implements DataRepository {
 
     private static final Type REWARD_LIST_TYPE = new TypeToken<List<Reward>>(){}.getType();
-    
+    private static final String SQLITE_UPSERT_MINIMUM_VERSION = "3.24.0";
+    private static final VersionComparator VERSION_COMPARATOR = new VersionComparator();
+    private static final String COLLECTION_INSERT_SQL =
+            "INSERT INTO ah_collections (" +
+            "id, name, enabled, reset_cron, active_start, active_end, " +
+            "progress_reset_cron, single_player_find, rewards, " +
+            "default_treasure_reward_preset_id, hide_when_not_available, hide_after_found" +
+            ") VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+    private static final String COLLECTION_SQLITE_UPSERT_SQL =
+            COLLECTION_INSERT_SQL +
+            " ON CONFLICT(id) DO UPDATE SET " +
+            "name=excluded.name, enabled=excluded.enabled, reset_cron=excluded.reset_cron, " +
+            "active_start=excluded.active_start, active_end=excluded.active_end, " +
+            "progress_reset_cron=excluded.progress_reset_cron, single_player_find=excluded.single_player_find, " +
+            "rewards=excluded.rewards, default_treasure_reward_preset_id=excluded.default_treasure_reward_preset_id, " +
+            "hide_when_not_available=excluded.hide_when_not_available, hide_after_found=excluded.hide_after_found";
+    private static final String COLLECTION_MYSQL_UPSERT_SQL =
+            COLLECTION_INSERT_SQL +
+            " ON DUPLICATE KEY UPDATE " +
+            "name=VALUES(name), enabled=VALUES(enabled), reset_cron=VALUES(reset_cron), " +
+            "active_start=VALUES(active_start), active_end=VALUES(active_end), " +
+            "progress_reset_cron=VALUES(progress_reset_cron), single_player_find=VALUES(single_player_find), " +
+            "rewards=VALUES(rewards), default_treasure_reward_preset_id=VALUES(default_treasure_reward_preset_id), " +
+            "hide_when_not_available=VALUES(hide_when_not_available), hide_after_found=VALUES(hide_after_found)";
+    private static final String COLLECTION_SQLITE_UPDATE_SQL =
+            "UPDATE ah_collections SET " +
+            "name=?, enabled=?, reset_cron=?, active_start=?, active_end=?, " +
+            "progress_reset_cron=?, single_player_find=?, rewards=?, " +
+            "default_treasure_reward_preset_id=?, hide_when_not_available=?, hide_after_found=? " +
+            "WHERE id=?";
+    private static final int COLLECTION_ID_PARAMETER_INDEX = 1;
+    private static final int COLLECTION_INSERT_FIRST_FIELD_PARAMETER_INDEX = 2;
+    private static final int COLLECTION_UPDATE_FIRST_FIELD_PARAMETER_INDEX = 1;
+    private static final int COLLECTION_UPDATE_ID_PARAMETER_INDEX = 12;
+
     private HikariDataSource dataSource;
     private final JavaPlugin plugin;
     private final String host, database, username, password;
@@ -35,6 +67,8 @@ public class SqlRepository implements DataRepository {
 
     private volatile ExecutorService sqliteExecutor;
     private volatile Executor asyncExecutor;
+    private volatile boolean sqliteSupportsUpsert;
+    private BundledSqliteDriver bundledSqliteDriver;
 
     private final Map<Integer, Consumer<Connection>> schemaMigrations = new HashMap<>();
     // Cache the version to avoid repeated DB queries
@@ -160,6 +194,7 @@ public class SqlRepository implements DataRepository {
 
     private void registerMigrations() {
         schemaMigrations.put(1, this::createPerformanceIndexes);
+        schemaMigrations.put(2, this::addHideAfterFoundColumn);
     }
 
     @Override
@@ -177,7 +212,15 @@ public class SqlRepository implements DataRepository {
                 dataFolder.mkdirs();
             }
             File dbFile = new File(dataFolder, "database.db");
-            config.setJdbcUrl("jdbc:sqlite:" + dbFile.getAbsolutePath());
+            String jdbcUrl = "jdbc:sqlite:" + dbFile.getAbsolutePath();
+            bundledSqliteDriver = BundledSqliteDriver.load(plugin, jdbcUrl);
+            if (bundledSqliteDriver == null) {
+                config.setJdbcUrl(jdbcUrl);
+                config.setDriverClassName(BundledSqliteDriver.DRIVER_CLASS_NAME);
+                plugin.getLogger().info("Using the server-provided SQLite JDBC driver.");
+            } else {
+                config.setDataSource(bundledSqliteDriver.getDataSource());
+            }
 
             // SQLite is single-writer; using a pool > 1 causes frequent SQLITE_BUSY during concurrent writes.
             // Serialize access and let SQLite wait a bit for locks.
@@ -192,8 +235,42 @@ public class SqlRepository implements DataRepository {
         }
         dataSource = new HikariDataSource(config);
 
+        if (useSqlite) {
+            detectSqliteCapabilities();
+        }
+
         createTables();
         upgradeSchema();
+    }
+
+    private void detectSqliteCapabilities() {
+        String sqliteVersion;
+        try (Connection conn = dataSource.getConnection();
+             Statement statement = conn.createStatement();
+             ResultSet rs = statement.executeQuery("SELECT sqlite_version()")) {
+            if (!rs.next()) {
+                throw new SQLException("SQLite version query returned no rows");
+            }
+            sqliteVersion = rs.getString(1);
+        } catch (SQLException e) {
+            throw new IllegalStateException("Failed to detect the SQLite engine version", e);
+        }
+
+        try {
+            sqliteSupportsUpsert = supportsSqliteUpsert(sqliteVersion);
+        } catch (SQLException e) {
+            throw new IllegalStateException("SQLite returned an invalid engine version: " + sqliteVersion, e);
+        }
+
+        String saveMode = sqliteSupportsUpsert ? "native UPSERT" : "UPDATE/INSERT compatibility";
+        plugin.getLogger().info("Detected SQLite " + sqliteVersion + "; collection saves use " + saveMode + ".");
+    }
+
+    static boolean supportsSqliteUpsert(String sqliteVersion) throws SQLException {
+        if (sqliteVersion == null || !sqliteVersion.matches("\\d+\\.\\d+\\.\\d+")) {
+            throw new SQLException("Unexpected SQLite version: " + sqliteVersion);
+        }
+        return VERSION_COMPARATOR.compare(sqliteVersion, SQLITE_UPSERT_MINIMUM_VERSION) >= 0;
     }
 
     @Override
@@ -355,14 +432,30 @@ public class SqlRepository implements DataRepository {
         };
 
         for (String indexSql : indexes) {
-            try {
-                conn.createStatement().execute(indexSql);
+            try (java.sql.Statement stmt = conn.createStatement()) {
+                stmt.execute(indexSql);
                 plugin.getLogger().info("Created database index for performance optimization");
             } catch (SQLException e) {
                 // Index might already exist, ignore
                 if (!e.getMessage().contains("already exists") && !e.getMessage().contains("Duplicate")) {
                     plugin.getLogger().warning("Failed to create index: " + e.getMessage());
                 }
+            }
+        }
+    }
+
+    /**
+     * Adds the hide_after_found column to ah_collections for per-player found-treasure hiding.
+     */
+    private void addHideAfterFoundColumn(Connection conn) {
+        try (java.sql.Statement stmt = conn.createStatement()) {
+            stmt.execute(
+                "ALTER TABLE ah_collections ADD COLUMN hide_after_found BOOLEAN DEFAULT FALSE");
+        } catch (SQLException e) {
+            // Column may already exist
+            if (!e.getMessage().contains("duplicate") && !e.getMessage().contains("already exists")
+                    && !e.getMessage().contains("Duplicate")) {
+                plugin.getLogger().warning("Failed to add hide_after_found column: " + e.getMessage());
             }
         }
     }
@@ -397,7 +490,20 @@ public class SqlRepository implements DataRepository {
         }
 
         if (sqliteExecutor != null) {
-            sqliteExecutor.shutdownNow();
+            sqliteExecutor.shutdown();
+            try {
+                if (!sqliteExecutor.awaitTermination(5, TimeUnit.SECONDS)) {
+                    sqliteExecutor.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                sqliteExecutor.shutdownNow();
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        if (bundledSqliteDriver != null) {
+            bundledSqliteDriver.close();
+            bundledSqliteDriver = null;
         }
     }
 
@@ -777,6 +883,7 @@ public class SqlRepository implements DataRepository {
                     c.setProgressResetCron(rs.getString("progress_reset_cron"));
                     c.setSinglePlayerFind(rs.getBoolean("single_player_find"));
                     c.setHideWhenNotAvailable(rs.getBoolean("hide_when_not_available"));
+                    c.setHideAfterFound(rs.getBoolean("hide_after_found"));
 
                     String defaultPreset = rs.getString("default_treasure_reward_preset_id");
                     if (defaultPreset != null && !defaultPreset.trim().isEmpty()) {
@@ -812,18 +919,7 @@ public class SqlRepository implements DataRepository {
                 conn.setAutoCommit(false);
                 try {
                     executeWithRetry(() -> {
-                        // Save collection
-                        try (PreparedStatement ps = conn.prepareStatement("REPLACE INTO ah_collections (id, name, enabled, progress_reset_cron, single_player_find, rewards, default_treasure_reward_preset_id, hide_when_not_available) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")) {
-                            ps.setString(1, collection.getId().toString());
-                            ps.setString(2, collection.getName());
-                            ps.setBoolean(3, collection.isEnabled());
-                            ps.setString(4, collection.getProgressResetCron());
-                            ps.setBoolean(5, collection.isSinglePlayerFind());
-                            ps.setString(6, gson.toJson(collection.getCompletionRewards()));
-                            ps.setString(7, collection.getDefaultTreasureRewardPresetId() != null ? collection.getDefaultTreasureRewardPresetId().toString() : null);
-                            ps.setBoolean(8, collection.isHideWhenNotAvailable());
-                            ps.executeUpdate();
-                        }
+                        saveCollectionRow(conn, collection);
 
                         // Delete existing ACT rules for this collection
                         try (PreparedStatement ps = conn.prepareStatement("DELETE FROM ah_act_rules WHERE collection_id = ?")) {
@@ -858,6 +954,82 @@ public class SqlRepository implements DataRepository {
                 plugin.getLogger().severe("Failed to save collection: " + e.getMessage());
             }
         });
+    }
+
+    private void saveCollectionRow(Connection conn, Collection collection) throws SQLException {
+        if (useSqlite) {
+            upsertSqliteCollection(conn, collection, gson, sqliteSupportsUpsert);
+            return;
+        }
+
+        try (PreparedStatement ps = conn.prepareStatement(COLLECTION_MYSQL_UPSERT_SQL)) {
+            bindCollectionInsertValues(ps, collection, gson);
+            ps.executeUpdate();
+        }
+    }
+
+    static void upsertSqliteCollection(
+            Connection conn,
+            Collection collection,
+            Gson gson,
+            boolean sqliteSupportsUpsert
+    ) throws SQLException {
+        if (sqliteSupportsUpsert) {
+            try (PreparedStatement ps = conn.prepareStatement(COLLECTION_SQLITE_UPSERT_SQL)) {
+                bindCollectionInsertValues(ps, collection, gson);
+                ps.executeUpdate();
+            }
+            return;
+        }
+
+        try (PreparedStatement ps = conn.prepareStatement(COLLECTION_SQLITE_UPDATE_SQL)) {
+            bindCollectionFields(
+                    ps,
+                    collection,
+                    gson,
+                    COLLECTION_UPDATE_FIRST_FIELD_PARAMETER_INDEX
+            );
+            ps.setString(COLLECTION_UPDATE_ID_PARAMETER_INDEX, collection.getId().toString());
+            if (ps.executeUpdate() != 0) {
+                return;
+            }
+        }
+
+        try (PreparedStatement ps = conn.prepareStatement(COLLECTION_INSERT_SQL)) {
+            bindCollectionInsertValues(ps, collection, gson);
+            ps.executeUpdate();
+        }
+    }
+
+    private static void bindCollectionInsertValues(
+            PreparedStatement ps,
+            Collection collection,
+            Gson gson
+    ) throws SQLException {
+        ps.setString(COLLECTION_ID_PARAMETER_INDEX, collection.getId().toString());
+        bindCollectionFields(ps, collection, gson, COLLECTION_INSERT_FIRST_FIELD_PARAMETER_INDEX);
+    }
+
+    private static void bindCollectionFields(
+            PreparedStatement ps,
+            Collection collection,
+            Gson gson,
+            int firstParameterIndex
+    ) throws SQLException {
+        int parameterIndex = firstParameterIndex;
+        ps.setString(parameterIndex++, collection.getName());
+        ps.setBoolean(parameterIndex++, collection.isEnabled());
+        ps.setNull(parameterIndex++, java.sql.Types.VARCHAR); // reset_cron (not in Collection model)
+        ps.setNull(parameterIndex++, java.sql.Types.VARCHAR); // active_start (not in Collection model)
+        ps.setNull(parameterIndex++, java.sql.Types.VARCHAR); // active_end (not in Collection model)
+        ps.setString(parameterIndex++, collection.getProgressResetCron());
+        ps.setBoolean(parameterIndex++, collection.isSinglePlayerFind());
+        ps.setString(parameterIndex++, gson.toJson(collection.getCompletionRewards()));
+        ps.setString(parameterIndex++, collection.getDefaultTreasureRewardPresetId() != null
+                ? collection.getDefaultTreasureRewardPresetId().toString()
+                : null);
+        ps.setBoolean(parameterIndex++, collection.isHideWhenNotAvailable());
+        ps.setBoolean(parameterIndex, collection.isHideAfterFound());
     }
 
     @Override
@@ -1122,6 +1294,11 @@ public class SqlRepository implements DataRepository {
                 conn.setAutoCommit(false);
                 try {
                     executeWithRetry(() -> {
+                        // Delete orphaned player_found rows before removing treasures
+                        try (PreparedStatement ps = conn.prepareStatement("DELETE FROM ah_player_found WHERE treasure_id IN (SELECT id FROM ah_treasures WHERE collection_id = ?)")) {
+                            ps.setString(1, id.toString());
+                            ps.executeUpdate();
+                        }
                         // Delete collection
                         try (PreparedStatement ps = conn.prepareStatement("DELETE FROM ah_collections WHERE id = ?")) {
                             ps.setString(1, id.toString());
@@ -1196,7 +1373,8 @@ public class SqlRepository implements DataRepository {
         return supplyAsync(() -> {
             List<UUID> uuids = new ArrayList<>();
             try (Connection conn = dataSource.getConnection();
-                 ResultSet rs = conn.createStatement().executeQuery("SELECT uuid FROM ah_players")) {
+                 java.sql.Statement stmt = conn.createStatement();
+                 ResultSet rs = stmt.executeQuery("SELECT uuid FROM ah_players")) {
                 while (rs.next()) {
                     uuids.add(UUID.fromString(rs.getString("uuid")));
                 }
@@ -1344,4 +1522,5 @@ public class SqlRepository implements DataRepository {
             return treasures;
         });
     }
+
 }

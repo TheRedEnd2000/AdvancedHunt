@@ -10,15 +10,18 @@ import de.theredend2000.advancedhunt.util.ItemBuilder;
 import org.bukkit.Bukkit;
 import org.bukkit.event.inventory.InventoryClickEvent;
 import org.bukkit.inventory.ItemStack;
+import org.bukkit.entity.Player;
 
 public class DeleteCollectionHandlingMenu extends Menu {
 
     private final Collection collection;
     private boolean processing;
+    private boolean isCommandExecution;
 
-    public DeleteCollectionHandlingMenu(org.bukkit.entity.Player playerMenuUtility, Main plugin, Collection collection) {
+    public DeleteCollectionHandlingMenu(Player playerMenuUtility, Main plugin, Collection collection, boolean isCommandExecution) {
         super(playerMenuUtility, plugin);
         this.collection = collection;
+        this.isCommandExecution = isCommandExecution;
     }
 
     @Override
@@ -84,7 +87,10 @@ public class DeleteCollectionHandlingMenu extends Menu {
 
             new ConfirmationMenu(playerMenuUtility, plugin,
                 plugin.getMessageManager().getMessage(confirmTitleKey, false, "%collection%", collection.getName()),
-                (confirmEvent) -> runDelete(confirmEvent, handling),
+                (confirmEvent) -> {
+                    playerMenuUtility.closeInventory();
+                    runDelete(confirmEvent, handling);
+                },
                 (cancelEvent) -> openPreviousMenu()
             ).setPreviousMenu(this).open();
         });
@@ -108,7 +114,10 @@ public class DeleteCollectionHandlingMenu extends Menu {
                     "%collection%",
                     collection.getName()
                 ));
-                new CollectionEditorMenu(playerMenuUtility, plugin).open();
+                if(!isCommandExecution)
+                    new CollectionEditorMenu(playerMenuUtility, plugin).open();
+                else
+                    playerMenuUtility.closeInventory();
             });
         });
     }
